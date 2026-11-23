@@ -15,7 +15,6 @@ const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
 const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', data: 'Données' };
 let bscope = localStorage.getItem('bscope') || 'mois';
 const unit = () => (view === 'bilan' ? bscope : view);
-const vsel = () => `<select id="vs" aria-label="Changer de vue">${Object.entries(VIEWS).map(([k, v]) => `<option value="${k}"${k === view ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
 const dlg = $('#dlg');
 const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0 };
 let settings = { ...DEF }, dayPause = {}, lastDel = null;
@@ -93,8 +92,8 @@ function render() {
   const days = Calc.byDay(events, opts()), u = unit();
   let b = '';
   if (view !== 'data') {
-    const [from, to, label] = range(u), a = iso(from), z = iso(to), td = iso(new Date());
-    $('#top').innerHTML = `${vsel()}<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button>${td >= a && td <= z ? '' : '<button data-nav="0" class="today">Aujourd’hui</button>'}`;
+    const [from, to, label] = range(u), a = iso(from), z = iso(to);
+    $('#top').innerHTML = `<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
     if (view === 'bilan') b = bilan(days, ks, PS, u, from);
     else {
@@ -102,8 +101,11 @@ function render() {
       b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.total) : '') +
         (view === 'jour' ? dayBlock(days, a) : view === 'mois' ? cal(days, from) + dayBlock(days, sel) : view === 'annee' ? year(days, from) : Array.from({ length: 7 }, (_, i) => dayBlock(days, iso(addDays(from, i)))).join(''));
     }
-  } else { $('#top').innerHTML = `${vsel()}<h1>Données</h1>`; b = dataView(); }
+  } else { $('#top').innerHTML = `<h1>Données</h1>`; b = dataView(); }
   $('#main').innerHTML = banner() + b;
+  $('#vfab').innerHTML = `${VIEWS[view]} <span aria-hidden="true">▴</span>`;
+  $('#vlist').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}">${v}</button>`).join('');
+  $('#fab').hidden = view === 'data';
   if (view === 'data') persistInfo();
 }
 async function persistInfo() {
@@ -168,8 +170,8 @@ async function exportXLSX() {
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
     { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Commentaires'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), e.comment]; })] },
-    { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].total), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.total)), B(h(S.ot))]] },
-    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.total), h(m.ot)]), [B('TOTAL'), B(events.length), B(S.jours), B(h(S.span)), B(h(S.total)), B(h(S.ot))]] },
+    { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].total), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
+    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.total), h(m.ot)]), [B('TOTAL'), B(events.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
   ];
   const name = `agenda-${iso(new Date())}.xlsx`, mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const blob = new Blob([makeXlsx(sheets)], { type: mime }), file = new File([blob], name, { type: mime });
@@ -227,13 +229,13 @@ function year(days, from) {
 const BS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année' };
 function bilan(days, ks, S, u, from) {
   const card = (v, l, o) => `<div class="st${o ? ' ot' : ''}"><b>${v}</b><span>${l}</span></div>`;
-  const row = (a, e, w, ot) => `<tr><td>${a}</td><td>${e}</td><td>${w}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
+  const row = (a, e, p, w, ot) => `<tr><td>${a}</td><td>${e}</td><td>${p ? F(p) : '–'}</td><td>${w}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
   let rows = '';
-  if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), F(m.total), m.ot)).join('');
-  else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), F(days[k].total), days[k].ot)).join('');
+  if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), m.prep, F(m.total), m.ot)).join('');
+  else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), days[k].prep, F(days[k].total), days[k].ot)).join('');
   return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
-    <div class="stats s3">${card(F(S.span, 1), 'Temps event')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` +
-    (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Travaillé</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
+    <div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` +
+    (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Travaillé</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
 }
 function banner() {
   if (!events.length) return '';
@@ -270,15 +272,19 @@ function applyTheme() {
   document.documentElement.dataset.theme = t;
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
 }
-document.addEventListener('change', e => {
-  if (e.target.id === 'vs') { view = e.target.value; if (view === 'jour') { const s = pd(sel); if (s.getFullYear() === cur.getFullYear() && s.getMonth() === cur.getMonth()) cur = s; } render(); }
-  else if (e.target.id === 'bs') { bscope = e.target.value; localStorage.setItem('bscope', bscope); render(); }
-});
+document.addEventListener('change', e => { if (e.target.id === 'bs') { bscope = e.target.value; localStorage.setItem('bscope', bscope); render(); } });
 
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-prep]'); if (!t) return;
+  if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-prep]'); if (!t) return;
   const d = t.dataset;
+  if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; return; }
+  if (d.view) {
+    view = d.view; $('#vlist').hidden = true;
+    if (view === 'jour') { const s = pd(sel); if (s.getFullYear() === cur.getFullYear() && s.getMonth() === cur.getMonth()) cur = s; }
+    return render();
+  }
   if (d.nav !== undefined) {
     const n = +d.nav, u = unit();
     if (!n) { cur = new Date(); sel = iso(cur); }

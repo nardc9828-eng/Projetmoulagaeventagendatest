@@ -49,7 +49,7 @@
       d.pause = Math.min(Math.max(0, PA - gap), win);
       d.manual = dp[k] !== undefined; // pause saisie à la main pour ce jour
       if (d.manual) d.pause = Math.min(dp[k], d.presence);
-      d.total = d.presence - d.pause + d.prep; // temps travaillé = présence - pause + préparation
+      d.total = d.presence - d.pause; // temps travaillé = présence - pause (la préparation n'est PAS comptée)
       d.normal = Math.min(d.total, NORM);
       d.ot = Math.max(0, d.total - NORM);
     }
