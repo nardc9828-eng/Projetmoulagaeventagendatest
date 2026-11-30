@@ -86,6 +86,7 @@
       if (!e.name || typeof e.name !== 'string') return errors.push(p + ' : nom manquant');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') || isNaN(new Date(e.date))) return errors.push(p + ' : date invalide');
       const ev = { id: String(e.id || uid()), name: e.name.trim(), date: e.date, comment: String(e.comment || '') };
+      if (Array.isArray(e.tags)) ev.tags = e.tags.map(String).slice(0, 20);
       if (e.prep !== undefined) ev.prep = Number.isFinite(+e.prep) ? Math.max(0, Math.min(1440, Math.round(+e.prep))) : 0;
       let bad = false;
       for (const k of ['prepStart', 'prepEnd', 'start', 'end']) {
@@ -101,8 +102,19 @@
     });
     const src = data && !Array.isArray(data) ? data : {}, dayPause = {}, st = src.settings;
     for (const [k, v] of Object.entries(src.dayPause || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(+v) && v >= 0 && v <= 480) dayPause[k] = +v;
-    const settings = st && st.normal > 0 && st.normal <= 16 && st.pause >= 0 && st.to > st.from ? { normal: +st.normal, pause: +st.pause, from: +st.from, to: +st.to, week: st.week > 0 && st.week <= 80 ? +st.week : 35, prep: st.prep >= 0 && st.prep <= 600 ? +st.prep : 0 } : null;
-    return { ok: errors.length === 0, errors, warnings, events, dayPause, settings };
+    const settings = st && st.normal > 0 && st.normal <= 16 && st.pause >= 0 && st.to > st.from ? { normal: +st.normal, pause: +st.pause, from: +st.from, to: +st.to, week: st.week > 0 && st.week <= 80 ? +st.week : 35, prep: st.prep >= 0 && st.prep <= 600 ? +st.prep : 0, otMax: st.otMax > 0 && st.otMax <= 2000 ? +st.otMax : 220 } : null;
+    const tags = [];
+    for (const t of Array.isArray(src.tags) ? src.tags : []) if (t && t.id && t.name) tags.push({ id: String(t.id), name: String(t.name).slice(0, 40), c: /^#[0-9a-fA-F]{6}$/.test(t.c) ? t.c : '#7c3aed' });
+    return { ok: errors.length === 0, errors, warnings, events, dayPause, settings, tags };
+  }
+  // Répartition par tag : un événement avec plusieurs tags compte dans chacun
+  const TAGCOL = ['#7c3aed', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];
+  function tagStats(events, tags, o) {
+    const one = evs => { const s = sum(Object.values(byDay(evs, o))); s.n = evs.length; return s; };
+    const rows = tags.map(t => ({ tag: t, ...one(events.filter(e => (e.tags || []).includes(t.id))) })).filter(r => r.n);
+    const none = events.filter(e => !(e.tags || []).length);
+    if (none.length) rows.push({ tag: { id: '', name: 'Sans tag', c: '#94a3b8' }, ...one(none) });
+    return rows.sort((a, b) => b.total - a.total);
   }
   // Export .ics (agenda du téléphone / ordinateur). Heures "flottantes" = heure locale.
   function toICS(events) {
@@ -154,6 +166,6 @@
     }
     return { events, recurring };
   }
-  const api = { toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
+  const api = { tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
   if (typeof module !== 'undefined') module.exports = api; else g.Calc = api;
 })(this);

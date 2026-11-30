@@ -9,15 +9,16 @@ const monday = d => addDays(d, -((d.getDay() + 6) % 7));
 const fr = (d, o) => d.toLocaleDateString('fr-FR', o || { day: 'numeric', month: 'short' });
 const F = Calc.fmt;
 const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause });
-const THEMES = { bordeaux: 'Bordeaux & or', bleu: 'Bleu marine', foret: 'Vert forêt', ocean: 'Océan', emeraude: 'Émeraude', violet: 'Violet', framboise: 'Framboise', corail: 'Corail', sombre: 'Sombre', nuit: 'Nuit bleue', noiror: 'Noir & or', auto: 'Auto (clair/sombre)' };
-const TCOL = { bordeaux: ['#5b1527', '#c9a24a'], bleu: ['#17324d', '#5b8fc9'], foret: ['#1f4d3a', '#b8963e'], ocean: ['#0b5563', '#2bb8a6'], emeraude: ['#0f6b4f', '#34d399'], violet: ['#4c2a85', '#b98cf5'], framboise: ['#a3174f', '#ff7aa8'], corail: ['#c2410c', '#f59e0b'], sombre: ['#14100f', '#c9a24a'], nuit: ['#0b1220', '#60a5fa'], noiror: ['#1a1814', '#d4a73a'], auto: ['#f7f2ee', '#14100f'] };
+const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', auto: 'Auto' };
+const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], auto: ['#f0eee9', '#13224f'] };
 const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
 const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', data: 'Données' };
 let bscope = localStorage.getItem('bscope') || 'mois';
 const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
-const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0 };
+const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0, otMax: 220 };
 let settings = { ...DEF }, dayPause = {}, lastDel = null;
+let tags = [], tagFilter = new Set(), bfilter = '';
 let db, events = [], view = 'mois', cur = new Date(), sel = iso(new Date()), q = '', editing = null, pending = null;
 
 /* ---------- Stockage local (IndexedDB) ---------- */
@@ -32,7 +33,7 @@ const tx = (mode, fn, st = 'events') => new Promise((ok, ko) => {
 });
 const load = async () => {
   events = await tx('readonly', s => s.getAll());
-  for (const m of await tx('readonly', s => s.getAll(), 'meta')) { if (m.key === 'settings') settings = { ...DEF, ...m.value }; if (m.key === 'dayPause') dayPause = m.value || {}; }
+  for (const m of await tx('readonly', s => s.getAll(), 'meta')) { if (m.key === 'settings') settings = { ...DEF, ...m.value }; if (m.key === 'dayPause') dayPause = m.value || {}; if (m.key === 'tags') tags = m.value || []; }
 };
 const putMeta = (key, value) => tx('readwrite', s => s.put({ key, value }), 'meta');
 const save = ev => tx('readwrite', s => s.put(ev));
@@ -60,12 +61,12 @@ function cal(days, first) {
 function dayBlock(days, k) {
   const x = days[k];
   return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.total)}</b>` : ''}</h3>` +
-    (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span></div>`).join('') +
+    (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span>${tgChips(e)}</div>`).join('') +
       `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span></div>` : '<p class="mut">Aucun événement ce jour.</p>') +
     (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
 function dataView() {
-  const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 30 * 864e5, th = localStorage.getItem('theme') || 'bordeaux';
+  const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 30 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
   const inp = (id, l, v, st) => `<label>${l}<input type="number" id="${id}" value="${v}" step="${st}"></label>`;
   return `<div class="panel"><h3>Sauvegarde et export</h3>
     <p>${events.length} événement(s) enregistré(s) sur ce téléphone.</p>
@@ -77,8 +78,10 @@ function dataView() {
     <div class="panel"><h3>Règles de calcul</h3><div class="row">${inp('s-n', 'Travail normal (h/jour)', settings.normal, '0.25')}${inp('s-p', 'Pause (min)', settings.pause, '5')}</div>
     <div class="row">${inp('s-f', 'Pause entre (h)', settings.from, '0.5')}${inp('s-t', 'et (h)', settings.to, '0.5')}</div>
     <div class="row">${inp('s-w', 'Objectif par semaine (h)', settings.week, '0.5')}${inp('s-pd', 'Préparation par défaut (min)', settings.prep, '5')}</div>
+    <div class="row">${inp('s-om', 'Plafond heures sup. par an (h)', settings.otMax, '1')}</div>
     <div class="btns"><button data-act="savesettings">Enregistrer les règles</button></div>
     <p class="mut">S’applique à tout l’historique. Une pause se corrige aussi jour par jour avec le bouton « Ajuster la pause » de chaque journée.</p></div>
+    <div class="panel"><h3>Tags</h3>${tagsEditor()}</div>
     <div class="panel"><h3>Apparence</h3><div class="thm">${Object.entries(THEMES).map(([k, v]) => `<button data-th="${k}" class="${k === th ? 'on' : ''}"><span class="sw" style="background:${SW(k)}"></span>${v}</button>`).join('')}</div></div>
     <div class="panel"><h3>État du stockage</h3><p class="mut" id="persist">Vérification…</p></div>`;
 }
@@ -89,13 +92,13 @@ function range(u) {
   return [new Date(cur.getFullYear(), cur.getMonth(), 1), new Date(cur.getFullYear(), cur.getMonth() + 1, 0), cur.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })];
 }
 function render() {
-  const days = Calc.byDay(events, opts()), u = unit();
+  const days = Calc.byDay(view === 'bilan' ? bilanEvents() : events, opts()), u = unit();
   let b = '';
   if (view !== 'data') {
     const [from, to, label] = range(u), a = iso(from), z = iso(to);
     $('#top').innerHTML = `<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
-    if (view === 'bilan') b = bilan(days, ks, PS, u, from);
+    if (view === 'bilan') b = bilan(days, ks, PS, u, from, to);
     else {
       if (view === 'jour') sel = a;
       b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.total) : '') +
@@ -116,16 +119,17 @@ async function persistInfo() {
 
 /* ---------- Formulaire et détail ---------- */
 function formDlg(ev) {
-  editing = ev;
+  editing = { ...ev, tags: [...(ev.tags || [])] };
   const f = (id, l, v, t) => `<label>${l}<input type="${t || 'time'}" id="${id}" value="${esc(v)}"></label>`;
   dlg.innerHTML = `<h2>${events.some(e => e.id === ev.id) ? 'Modifier l’événement' : 'Nouvel événement'}</h2>
     <label>Nom<input id="f-name" value="${esc(ev.name)}" placeholder="Ex. Congrès annuel"></label>${f('f-date', 'Date', ev.date, 'date')}
     <fieldset><legend>Horaires de l’événement</legend><div class="row">${f('f-s', 'Début', ev.start)}${f('f-e', 'Fin', ev.end)}</div></fieldset>
     <label>Préparation (minutes)<input type="number" id="f-prep" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).prep}"></label>
     <div class="chips">${[0, 30, 60, 90, 120].map(m => `<button data-prep="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucune'}</button>`).join('')}</div>
+    <div class="mut" style="margin-top:10px">Tags</div><div class="tgs" id="f-tags"></div>
     <p id="f-calc" class="mut"></p><label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
     <div class="btns"><button class="ghost" data-act="close">Annuler</button><button data-act="save">Enregistrer</button></div>`;
-  calcForm(); dlg.showModal();
+  calcForm(); renderFormTags(); dlg.showModal();
 }
 function calcForm() {
   const v = i => $('#' + i).value, s = Calc.tm(v('f-s')), e = Calc.tm(v('f-e'));
@@ -134,7 +138,7 @@ function calcForm() {
 const blank = d => { let t = {}; try { t = JSON.parse(localStorage.getItem('lastTimes') || '{}'); } catch (e) {} return { id: Calc.uid(), name: '', date: d || sel, prepStart: '', prepEnd: '', start: t.start || '', end: t.end || '', comment: '', prep: settings.prep }; };
 async function saveForm() {
   const g = i => $('#' + i).value.trim();
-  const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c') };
+  const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c'), tags: editing.tags || [] };
   if (!ev.name || !ev.date) return toast('Le nom et la date sont obligatoires');
   if (!ev.start !== !ev.end) return toast('Renseignez le début ET la fin');
   try { await save(ev); await load(); localStorage.setItem('lastTimes', JSON.stringify({ start: ev.start, end: ev.end })); } catch (e) { return toast('Échec de l’enregistrement'); }
@@ -144,7 +148,7 @@ function detail(id) {
   const e = events.find(x => x.id === id); if (!e) return;
   const d = Calc.durations(e), x = Calc.byDay(events, opts())[e.date];
   dlg.innerHTML = `<h2>${esc(e.name)}</h2><p class="mut">${fr(pd(e.date), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
-    <p><b>Horaires</b> : ${e.start ? `${e.start} → ${e.end} (${F(d.real)})` : '—'}</p>${d.prep ? `<p><b>Préparation</b> : ${F(d.prep)}</p>` : ''}
+    <p><b>Horaires</b> : ${e.start ? `${e.start} → ${e.end} (${F(d.real)})` : '—'}</p>${d.prep ? `<p><b>Préparation</b> : ${F(d.prep)}</p>` : ''}${(e.tags || []).length ? `<div class="tgs">${tgChips(e)}</div>` : ''}
     ${e.comment ? `<p>${esc(e.comment).replace(/\n/g, '<br>')}</p>` : ''}
     <div class="chips"><span>Temps event ${F(x.span)}</span><span>Travaillé ${F(x.total)}</span><span class="${x.ot ? 'ot' : ''}">Sup. ${F(x.ot)}</span></div>
     <div class="btns"><button class="ghost" data-act="close">Fermer</button><button data-act="dup" data-id="${e.id}">Dupliquer</button><button data-act="edit" data-id="${e.id}">Modifier</button><button class="danger" data-act="del" data-id="${e.id}">Supprimer</button></div>`;
@@ -153,7 +157,7 @@ function detail(id) {
 
 /* ---------- Export / import ---------- */
 async function exportJSON() {
-  const data = { app: 'agenda-evenements', version: 2, exportedAt: new Date().toISOString(), events, dayPause, settings };
+  const data = { app: 'agenda-evenements', version: 2, exportedAt: new Date().toISOString(), events, dayPause, settings, tags };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = `agenda-${iso(new Date())}.json`;
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -169,7 +173,7 @@ async function exportXLSX() {
   const evs = events.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
-    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Commentaires'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), e.comment]; })] },
+    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), e.comment, (e.tags || []).map(i => (tagById(i) || {}).name).filter(Boolean).join(', ')]; })] },
     { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].total), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
     { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.total), h(m.ot)]), [B('TOTAL'), B(events.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
   ];
@@ -217,7 +221,7 @@ async function onFile(file) {
 function year(days, from) {
   const y = from.getFullYear(), t = iso(new Date());
   const mo = Object.fromEntries(Calc.monthly(Object.fromEntries(Object.keys(days).filter(k => k.startsWith(y + '-')).map(k => [k, days[k]]))).map(m => [m.month.slice(5), m]));
-  let h = `<input id="q" type="search" placeholder="Rechercher un événement (nom, mois, commentaire)" value="${esc(q)}"><div id="res">${results()}</div><div class="yr">`;
+  let h = gaugeOT(days, String(y)) + `<input id="q" type="search" placeholder="Rechercher un événement (nom, mois, commentaire)" value="${esc(q)}">${tagFilterRow()}<div id="res">${results()}</div><div class="yr">`;
   for (let m = 0; m < 12; m++) {
     const first = new Date(y, m, 1), last = new Date(y, m + 1, 0).getDate(), off = (first.getDay() + 6) % 7, s = mo[pad(m + 1)];
     h += `<div class="mm"><button class="mt" data-ym="${y}-${pad(m + 1)}"><span>${fr(first, { month: 'long' })}</span>${s ? `<small>${s.evenements} évt · ${F(s.total, 1)}</small>` : ''}</button><div class="mg">${'<i></i>'.repeat(off)}`;
@@ -227,14 +231,19 @@ function year(days, from) {
   return h + '</div><p class="mut"><b class="lgd e"></b> jour avec événement · <b class="lgd o"></b> avec heures sup. · <b class="lgd p"></b> à compléter · touchez un jour ou un mois pour l’ouvrir</p>';
 }
 const BS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année' };
-function bilan(days, ks, S, u, from) {
+function bilan(days, ks, S, u, from, to) {
   const card = (v, l, o) => `<div class="st${o ? ' ot' : ''}"><b>${v}</b><span>${l}</span></div>`;
   const row = (a, e, p, w, ot) => `<tr><td>${a}</td><td>${e}</td><td>${p ? F(p) : '–'}</td><td>${w}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
+  const a = iso(from), z = iso(to);
   let rows = '';
   if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), m.prep, F(m.total), m.ot)).join('');
   else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), days[k].prep, F(days[k].total), days[k].ot)).join('');
-  return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
-    <div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` +
+  const tsel = tags.length ? `<label style="margin:10px 0 0">Trier par tag<select id="bt"><option value="">Tous les tags</option>${tags.map(t => `<option value="${t.id}"${bfilter === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__none"${bfilter === '__none' ? ' selected' : ''}>Sans tag</option></select></label>` : '';
+  const rep = bfilter === '' && tags.length ? Calc.tagStats(events.filter(e => e.date >= a && e.date <= z), tags, opts()) : [];
+  return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${tsel}</div>` +
+    gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
+    `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` +
+    (rep.length ? `<div class="panel"><h3>Répartition par tag</h3><table><tr><th>Tag</th><th>Event</th><th>Travaillé</th><th>Sup.</th></tr>${rep.map(r => `<tr><td><i class="tg" style="--tc:${r.tag.c}">${esc(r.tag.name)}</i> <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td>${F(r.total)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table><p class="mut">Un événement avec plusieurs tags compte dans chacun.</p></div>` : '') +
     (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Travaillé</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
 }
 function banner() {
@@ -246,9 +255,9 @@ function banner() {
 }
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 function results() {
-  const t = norm(q.trim()); if (!t) return '';
-  const l = events.filter(e => norm(`${e.name} ${e.comment} ${e.date} ${fr(pd(e.date), { month: 'long', year: 'numeric' })}`).includes(t)).sort((a, b) => b.date.localeCompare(a.date));
-  return `<p class="mut">${l.length} résultat(s)${l.length > 40 ? ' (40 premiers)' : ''}</p>` + l.slice(0, 40).map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${fr(pd(e.date), { day: 'numeric', month: 'short', year: 'numeric' })} · ${times(e)}</span></div>`).join('');
+  const t = norm(q.trim()), tf = [...tagFilter]; if (!t && !tf.length) return '';
+  const l = events.filter(e => (!t || norm(`${e.name} ${e.comment} ${e.date} ${fr(pd(e.date), { month: 'long', year: 'numeric' })} ${(e.tags || []).map(i => (tagById(i) || {}).name || '').join(' ')}`).includes(t)) && tf.every(i => (e.tags || []).includes(i))).sort((a, b) => b.date.localeCompare(a.date));
+  return `<p class="mut">${l.length} résultat(s)${l.length > 40 ? ' (40 premiers)' : ''}</p>` + l.slice(0, 40).map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${fr(pd(e.date), { day: 'numeric', month: 'short', year: 'numeric' })} · ${times(e)}</span>${tgChips(e)}</div>`).join('');
 }
 function gauge(total) {
   const goal = settings.week * 60, p = Math.min(100, Math.round(total / goal * 100)), diff = total - goal;
@@ -262,22 +271,52 @@ function pauseDlg(k) {
   dlg.showModal();
 }
 async function saveSettings() {
-  const n = id => +$('#' + id).value, s = { normal: n('s-n'), pause: n('s-p'), from: n('s-f'), to: n('s-t'), week: n('s-w'), prep: n('s-pd') };
-  if (!(s.normal > 0 && s.normal <= 16) || !(s.prep >= 0 && s.prep <= 600) || !(s.week > 0 && s.week <= 80) || !(s.pause >= 0 && s.pause <= 240) || !(s.from >= 0 && s.to > s.from && s.to <= 24)) return toast('Valeurs invalides');
+  const n = id => +$('#' + id).value, s = { normal: n('s-n'), pause: n('s-p'), from: n('s-f'), to: n('s-t'), week: n('s-w'), prep: n('s-pd'), otMax: n('s-om') };
+  if (!(s.normal > 0 && s.normal <= 16) || !(s.otMax > 0 && s.otMax <= 2000) || !(s.prep >= 0 && s.prep <= 600) || !(s.week > 0 && s.week <= 80) || !(s.pause >= 0 && s.pause <= 240) || !(s.from >= 0 && s.to > s.from && s.to <= 24)) return toast('Valeurs invalides');
   settings = s; await putMeta('settings', s); render(); toast('Règles enregistrées');
 }
 function applyTheme() {
-  let t = localStorage.getItem('theme') || 'bordeaux';
-  if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'sombre' : 'bordeaux';
+  let t = localStorage.getItem('theme') || 'violet';
+  if (!THEMES[t]) t = 'violet';
+  if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'aurore' : 'cloud';
   document.documentElement.dataset.theme = t;
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
 }
-document.addEventListener('change', e => { if (e.target.id === 'bs') { bscope = e.target.value; localStorage.setItem('bscope', bscope); render(); } });
+document.addEventListener('change', async e => {
+  const el = e.target;
+  if (el.id === 'bs') { bscope = el.value; localStorage.setItem('bscope', bscope); render(); }
+  else if (el.id === 'bt') { bfilter = el.value; render(); }
+  else if (el.dataset && el.dataset.tname) { const t = tagById(el.dataset.tname), v = el.value.trim(); if (t && v) { t.name = v.slice(0, 40); await putMeta('tags', tags); } else if (t) el.value = t.name; }
+});
+
+const tagById = id => tags.find(t => t.id === id);
+const tgChips = e => (e.tags || []).map(id => { const t = tagById(id); return t ? `<i class="tg" style="--tc:${t.c}">${esc(t.name)}</i>` : ''; }).join('');
+const mergeTags = (a, b) => { const m = new Map(a.map(t => [t.id, t])); b.forEach(t => m.set(t.id, t)); return [...m.values()]; };
+async function addTag(name) {
+  const ex = tags.find(t => t.name.toLowerCase() === name.toLowerCase()); if (ex) return ex;
+  const t = { id: Calc.uid(), name: name.slice(0, 40), c: Calc.TAGCOL[tags.length % Calc.TAGCOL.length] };
+  tags.push(t); await putMeta('tags', tags); return t;
+}
+function tagFilterRow() {
+  return tags.length ? `<div class="tgs" style="margin:0 0 8px">${tags.map(t => `<button class="tg${tagFilter.has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-tf="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : '';
+}
+function renderFormTags() {
+  const on = new Set(editing.tags || []);
+  $('#f-tags').innerHTML = tags.map(t => `<button class="tg${on.has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-ft="${t.id}">${esc(t.name)}</button>`).join('') + '<button class="tg add" data-act="newtag">+ tag</button>';
+}
+const tagsEditor = () => `<div>${tags.map(t => `<div class="trow"><button class="tdot" data-tcol="${t.id}" style="background:${t.c}" aria-label="Changer la couleur"></button><input data-tname="${t.id}" value="${esc(t.name)}" maxlength="40"><button class="ghost tdel" data-tdel="${t.id}" aria-label="Supprimer">✕</button></div>`).join('') || '<p class="mut">Aucun tag pour l’instant.</p>'}</div>
+  <div class="trow"><input id="t-new" placeholder="Nouveau tag" maxlength="40"><button class="ghost" data-act="tadd">Ajouter</button></div>
+  <p class="mut">Touchez le rond pour changer la couleur. Renommer un tag le renomme sur tous les événements ; le supprimer le retire des événements.</p>`;
+function gaugeOT(days, y) {
+  const ot = Object.keys(days).filter(k => k.startsWith(y + '-')).reduce((s, k) => s + days[k].ot, 0), max = settings.otMax * 60, p = Math.min(100, Math.round(ot / max * 100)), left = max - ot;
+  return `<div class="gauge${ot > max ? ' over' : p >= 80 ? ' warn' : ''}"><div class="gl"><span>Heures sup. ${y} : <b>${F(ot, 1)}</b> sur ${F(max, 1)}</span><span class="mut">${p} %</span></div><div class="gb"><i style="width:${p}%"></i></div><small class="mut">${left >= 0 ? `Il reste ${F(left)} avant le plafond annuel` : `Plafond dépassé de ${F(-left)}`}</small></div>`;
+}
+const bilanEvents = () => (bfilter === '' ? events : bfilter === '__none' ? events.filter(e => !(e.tags || []).length) : events.filter(e => (e.tags || []).includes(bfilter)));
 
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-prep]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
   if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; return; }
   if (d.view) {
@@ -300,6 +339,16 @@ document.addEventListener('click', async e => {
   if (d.pause) return pauseDlg(d.pause);
   if (d.th) { localStorage.setItem('theme', d.th); applyTheme(); return render(); }
   if (d.prep !== undefined) { $('#f-prep').value = d.prep; return calcForm(); }
+  if (d.tf) { if (tagFilter.has(d.tf)) tagFilter.delete(d.tf); else tagFilter.add(d.tf); return render(); }
+  if (d.ft) { const on = new Set(editing.tags); if (on.has(d.ft)) on.delete(d.ft); else on.add(d.ft); editing.tags = [...on]; return renderFormTags(); }
+  if (d.tcol) { const t = tagById(d.tcol); t.c = Calc.TAGCOL[(Calc.TAGCOL.indexOf(t.c) + 1) % Calc.TAGCOL.length]; await putMeta('tags', tags); return render(); }
+  if (d.tdel) {
+    const t = tagById(d.tdel); if (!t || !confirm(`Supprimer le tag « ${t.name} » ? Il sera retiré des événements.`)) return;
+    const ch = events.filter(e => (e.tags || []).includes(t.id)).map(e => ({ ...e, tags: e.tags.filter(x => x !== t.id) }));
+    if (ch.length) await bulk(ch, false);
+    tags = tags.filter(x => x.id !== t.id); tagFilter.delete(t.id); if (bfilter === t.id) bfilter = '';
+    await putMeta('tags', tags); await load(); return render();
+  }
   switch (d.act) {
     case 'new': return formDlg(blank());
     case 'close': return dlg.close();
@@ -314,6 +363,8 @@ document.addEventListener('click', async e => {
     case 'export': return exportJSON();
     case 'ics': return exportICS();
     case 'xlsx': return exportXLSX();
+    case 'tadd': { const i = $('#t-new'); if (i.value.trim()) await addTag(i.value.trim()); return render(); }
+    case 'newtag': { const n = prompt('Nom du nouveau tag'); if (n && n.trim()) { const t = await addTag(n.trim()); editing.tags = [...new Set([...(editing.tags || []), t.id])]; } return renderFormTags(); }
     case 'icsimport': $('#icsfile').value = ''; return $('#icsfile').click();
     case 'doics': await bulk(pending.sel.map(e => ({ ...e, prep: settings.prep })), false); await load(); dlg.close(); render(); return toast(`${pending.sel.length} événement(s) ajouté(s) : complétez les horaires`);
     case 'import': $('#file').value = ''; return $('#file').click();
@@ -321,6 +372,7 @@ document.addEventListener('click', async e => {
       if (d.act === 'replace' && !confirm('Remplacer TOUTES les données actuelles par celles du fichier ?')) return;
       await bulk(pending.events, d.act === 'replace');
       dayPause = d.act === 'replace' ? { ...pending.dayPause } : { ...dayPause, ...pending.dayPause }; await putMeta('dayPause', dayPause);
+      tags = d.act === 'replace' ? [...(pending.tags || [])] : mergeTags(tags, pending.tags || []); await putMeta('tags', tags);
       if (d.act === 'replace' && pending.settings) { settings = { ...DEF, ...pending.settings }; await putMeta('settings', settings); } await load(); dlg.close(); render(); return toast(`${pending.events.length} événement(s) importé(s)`);
   }
   if (d.id) detail(d.id);
