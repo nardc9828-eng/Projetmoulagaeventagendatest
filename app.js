@@ -127,7 +127,7 @@ function formDlg(ev) {
     <fieldset><legend>Horaires de l’événement</legend><div class="row">${f('f-s', 'Début', ev.start)}${f('f-e', 'Fin', ev.end)}</div></fieldset>
     <label>Préparation (minutes)<input type="number" id="f-prep" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).prep}"></label>
     <div class="chips">${[0, 30, 60, 90, 120].map(m => `<button data-prep="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucune'}</button>`).join('')}</div>
-    <div class="mut fl">Entité demandeuse</div><div class="tgs" id="f-entities"></div>
+    <div class="mut fl">Maison</div><div class="tgs" id="f-entities"></div>
     <div class="mut fl">Salles</div><div class="tgs" id="f-rooms"></div>
     <div class="mut fl">Tags</div><div class="tgs" id="f-tags"></div>
     <p id="f-calc" class="mut"></p><label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
@@ -176,7 +176,7 @@ async function exportXLSX() {
   const evs = events.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
-    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Entité', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
+    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Maison', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
     { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].total), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
     { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.total), h(m.ot)]), [B('TOTAL'), B(events.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
   ];
@@ -295,7 +295,7 @@ document.addEventListener('change', async e => {
   else if (el.dataset && el.dataset.tname) { const t = byId(el.dataset.lk, el.dataset.tname), v = el.value.trim(); if (t && v) { t.name = v.slice(0, 40); await putMeta(el.dataset.lk, getList(el.dataset.lk)); } else if (t) el.value = t.name; }
 });
 
-const LABELS = { tags: ['Tags', 'Sans tag', 'tag', 'Tag'], entities: ['Entités demandeuses', 'Sans entité', 'entité', 'Entité'], rooms: ['Salles', 'Sans salle', 'salle', 'Salle'] };
+const LABELS = { tags: ['Tags', 'Sans tag', 'tag', 'Tag'], entities: ['Maisons', 'Sans maison', 'maison', 'Maison'], rooms: ['Salles', 'Sans salle', 'salle', 'Salle'] };
 const getList = k => (k === 'tags' ? tags : k === 'entities' ? entities : rooms);
 const setList = (k, v) => { if (k === 'tags') tags = v; else if (k === 'entities') entities = v; else rooms = v; };
 const byId = (k, id) => getList(k).find(t => t.id === id);
@@ -312,7 +312,7 @@ function metaChips(e) {
 const metaNames = e => [e.entity && byId('entities', e.entity), ...(e.rooms || []).map(i => byId('rooms', i)), ...(e.tags || []).map(i => byId('tags', i))].map(t => (t || {}).name || '').join(' ');
 function detailMeta(e) {
   const en = e.entity && byId('entities', e.entity), rs = (e.rooms || []).map(i => byId('rooms', i)).filter(Boolean), tg = (e.tags || []).map(i => byId('tags', i)).filter(Boolean);
-  const rows = [['Entité', en ? chip(en, 'en') : ''], ['Salles', rs.map(r => chip(r, 'rm')).join('')], ['Tags', tg.map(t => chip(t, '')).join('')]].filter(r => r[1]);
+  const rows = [['Maison', en ? chip(en, 'en') : ''], ['Salles', rs.map(r => chip(r, 'rm')).join('')], ['Tags', tg.map(t => chip(t, '')).join('')]].filter(r => r[1]);
   return rows.length ? `<div class="dmeta">${rows.map(([l, h]) => `<div><span>${l}</span><div class="tgs">${h}</div></div>`).join('')}</div>` : '';
 }
 async function addItem(k, name) {
@@ -321,11 +321,11 @@ async function addItem(k, name) {
   L.push(t); await putMeta(k, L); return t;
 }
 function tagFilterRow() {
-  return tags.length ? `<div class="tgs" style="margin:0 0 8px">${tags.map(t => `<button class="tg${tagFilter.has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-tf="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : '';
+  return tags.length ? `<div class="tgs" style="margin:0 0 8px">${tags.map(t => `<button class="tg sel${tagFilter.has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-tf="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : '';
 }
 function renderFormTags() {
   const sel = { tags: new Set(editing.tags || []), entities: new Set(editing.entity ? [editing.entity] : []), rooms: new Set(editing.rooms || []) };
-  for (const k of ['entities', 'rooms', 'tags']) $('#f-' + k).innerHTML = getList(k).map(t => `<button class="tg ${CCLS[k]}${sel[k].has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-ft="${t.id}" data-lk="${k}">${esc(t.name)}</button>`).join('') + `<button class="tg add" data-act="newtag" data-lk="${k}">+ ${LABELS[k][2]}</button>`;
+  for (const k of ['entities', 'rooms', 'tags']) $('#f-' + k).innerHTML = getList(k).map(t => `<button class="tg sel ${CCLS[k]}${sel[k].has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-ft="${t.id}" data-lk="${k}">${esc(t.name)}</button>`).join('') + `<button class="tg add" data-act="newtag" data-lk="${k}">+ ${LABELS[k][2]}</button>`;
 }
 const listEditor = k => `<div>${getList(k).map(t => `<div class="trow"><button class="tdot" data-tcol="${t.id}" data-lk="${k}" style="background:${t.c}" aria-label="Changer la couleur"></button><input data-tname="${t.id}" data-lk="${k}" value="${esc(t.name)}" maxlength="40"><button class="ghost tdel" data-tdel="${t.id}" data-lk="${k}" aria-label="Supprimer">✕</button></div>`).join('') || '<p class="mut">Rien pour l’instant.</p>'}</div>
   <div class="trow"><input id="t-new-${k}" placeholder="Nouveau : ${LABELS[k][2]}" maxlength="40"><button class="ghost" data-act="tadd" data-lk="${k}">Ajouter</button></div>`;
@@ -395,7 +395,7 @@ document.addEventListener('click', async e => {
     case 'xlsx': return exportXLSX();
     case 'tadd': { const i = $('#t-new-' + d.lk); if (i.value.trim()) await addItem(d.lk, i.value.trim()); return render(); }
     case 'newtag': {
-      const k = d.lk, n = prompt(`Nom ${k === 'entities' ? 'de l’entité' : k === 'rooms' ? 'de la salle' : 'du tag'}`);
+      const k = d.lk, n = prompt(`Nom ${k === 'entities' ? 'de la maison' : k === 'rooms' ? 'de la salle' : 'du tag'}`);
       if (n && n.trim()) { const t = await addItem(k, n.trim()); if (k === 'entities') editing.entity = t.id; else editing[k] = [...new Set([...(editing[k] || []), t.id])]; }
       return renderFormTags();
     }

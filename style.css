@@ -79,3 +79,7 @@ button.tg{cursor:pointer;color:var(--tx)}.tg.on{background:var(--tc);color:#fff;
 .fl{margin-top:10px;font-size:.85rem}.ev .tgs{margin-top:5px}.ev .tg{font-size:.68rem;padding:1px 8px}
 .dmeta{margin:8px 0}.dmeta>div{display:flex;gap:10px;align-items:baseline;margin:6px 0}.dmeta>div>span{flex:none;width:58px;font-size:.78rem;color:var(--mut)}.dmeta .tgs{margin:0}
 .tg.more{--tc:var(--mut);background:transparent}table .tg,.tg{text-transform:none}
+
+/* Pastilles sélectionnables (maisons, salles, tags) : estompée = non retenue, pleine = sélectionnée */
+button.tg.sel{background:color-mix(in srgb,var(--tc) 10%,transparent);border:1px solid color-mix(in srgb,var(--tc) 45%,transparent);color:var(--tx);opacity:.5;border-radius:99px;font-weight:500;text-shadow:none;min-height:0;transition:opacity .15s}
+button.tg.sel.on{background:var(--tc);border-color:var(--tc);color:#fff;opacity:1;font-weight:700;text-shadow:0 1px 1px #0005}
