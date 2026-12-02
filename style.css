@@ -83,3 +83,9 @@ button.tg{cursor:pointer;color:var(--tx)}.tg.on{background:var(--tc);color:#fff;
 /* Pastilles sélectionnables (maisons, salles, tags) : estompée = non retenue, pleine = sélectionnée */
 button.tg.sel{background:color-mix(in srgb,var(--tc) 10%,transparent);border:1px solid color-mix(in srgb,var(--tc) 45%,transparent);color:var(--tx);opacity:.5;border-radius:99px;font-weight:500;text-shadow:none;min-height:0;transition:opacity .15s}
 button.tg.sel.on{background:var(--tc);border-color:var(--tc);color:#fff;opacity:1;font-weight:700;text-shadow:0 1px 1px #0005}
+
+.dd{margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--card)}.dd.open{border-color:var(--acc)}
+.ddb{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 12px;text-align:left;background:none;border:0;color:inherit;font:inherit}
+.ddb .ddl{flex:none;color:var(--mut);font-size:.85rem;min-width:52px}
+.ddb .ddv{flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.ddb .ddv.none{color:var(--mut);font-weight:400}.ddb .ddc{flex:none;color:var(--mut)}
+.ddp{padding:8px 10px 10px;border-top:1px solid var(--line);margin:0}

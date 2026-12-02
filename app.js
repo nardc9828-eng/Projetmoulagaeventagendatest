@@ -8,7 +8,7 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 const monday = d => addDays(d, -((d.getDay() + 6) % 7));
 const fr = (d, o) => d.toLocaleDateString('fr-FR', o || { day: 'numeric', month: 'short' });
 const F = Calc.fmt;
-const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause });
+const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause, mode: settings.calcMode });
 const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', auto: 'Auto' };
 const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], auto: ['#f0eee9', '#13224f'] };
 const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
@@ -18,7 +18,7 @@ const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
 const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0, otMax: 220 };
 let settings = { ...DEF }, dayPause = {}, lastDel = null;
-let tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'tags';
+let tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
 let db, events = [], view = 'mois', cur = new Date(), sel = iso(new Date()), q = '', editing = null, pending = null;
 
 /* ---------- Stockage local (IndexedDB) ---------- */
@@ -63,7 +63,7 @@ function dayBlock(days, k) {
   return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.total)}</b>` : ''}</h3>` +
     (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span>${metaChips(e)}</div>`).join('') +
       `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span></div>` : '<p class="mut">Aucun événement ce jour.</p>') +
-    (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
+    (x && settings.calcMode !== 'event' ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
 function dataView() {
   const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 30 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
@@ -79,6 +79,7 @@ function dataView() {
     <div class="row">${inp('s-f', 'Pause entre (h)', settings.from, '0.5')}${inp('s-t', 'et (h)', settings.to, '0.5')}</div>
     <div class="row">${inp('s-w', 'Objectif par semaine (h)', settings.week, '0.5')}${inp('s-pd', 'Préparation par défaut (min)', settings.prep, '5')}</div>
     <div class="row">${inp('s-om', 'Plafond heures sup. par an (h)', settings.otMax, '1')}</div>
+    <label>Temps travaillé calculé comme<select id="s-cm"><option value="presence"${settings.calcMode !== 'event' ? ' selected' : ''}>Présence − pause (préparation à part)</option><option value="event"${settings.calcMode === 'event' ? ' selected' : ''}>Temps event + préparation (sans pause)</option></select></label>
     <div class="btns"><button data-act="savesettings">Enregistrer les règles</button></div>
     <p class="mut">S’applique à tout l’historique. Une pause se corrige aussi jour par jour avec le bouton « Ajuster la pause » de chaque journée.</p></div>
     ${listsPanels()}
@@ -127,12 +128,10 @@ function formDlg(ev) {
     <fieldset><legend>Horaires de l’événement</legend><div class="row">${f('f-s', 'Début', ev.start)}${f('f-e', 'Fin', ev.end)}</div></fieldset>
     <label>Préparation (minutes)<input type="number" id="f-prep" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).prep}"></label>
     <div class="chips">${[0, 30, 60, 90, 120].map(m => `<button data-prep="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucune'}</button>`).join('')}</div>
-    <div class="mut fl">Maison</div><div class="tgs" id="f-entities"></div>
-    <div class="mut fl">Salles</div><div class="tgs" id="f-rooms"></div>
-    <div class="mut fl">Tags</div><div class="tgs" id="f-tags"></div>
+    <div id="f-entities"></div><div id="f-rooms"></div><div id="f-tags"></div>
     <p id="f-calc" class="mut"></p><label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
     <div class="btns"><button class="ghost" data-act="close">Annuler</button><button data-act="save">Enregistrer</button></div>`;
-  calcForm(); renderFormTags(); dlg.showModal();
+  openDD = ''; calcForm(); renderFormTags(); dlg.showModal();
 }
 function calcForm() {
   const v = i => $('#' + i).value, s = Calc.tm(v('f-s')), e = Calc.tm(v('f-e'));
@@ -237,14 +236,14 @@ const BS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année' };
 function bilan(days, ks, S, u, from, to) {
   const card = (v, l, o) => `<div class="st${o ? ' ot' : ''}"><b>${v}</b><span>${l}</span></div>`;
   const row = (a, e, p, w, ot) => `<tr><td>${a}</td><td>${e}</td><td>${p ? F(p) : '–'}</td><td>${w}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
-  const a = iso(from), z = iso(to), L = getList(bgroup);
+  const a = iso(from), z = iso(to), grp = bgroup !== 'total', L = grp ? getList(bgroup) : [];
   let rows = '';
   if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), m.prep, F(m.total), m.ot)).join('');
   else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), days[k].prep, F(days[k].total), days[k].ot)).join('');
   const any = tags.length || entities.length || rooms.length;
-  const gsel = any ? `<label style="margin:10px 0 0">Regrouper par<select id="bg">${['tags', 'entities', 'rooms'].filter(k => getList(k).length).map(k => `<option value="${k}"${k === bgroup ? ' selected' : ''}>${LABELS[k][3]}</option>`).join('')}</select></label>
-    <label style="margin:10px 0 0">Trier par ${LABELS[bgroup][2]}<select id="bt"><option value="">Tous</option>${L.map(t => `<option value="${t.id}"${bfilter === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__none"${bfilter === '__none' ? ' selected' : ''}>${LABELS[bgroup][1]}</option></select></label>` : '';
-  const rep = bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
+  const gsel = any ? `<label style="margin:10px 0 0">Regrouper par<select id="bg"><option value="total">Total</option>${['tags', 'entities', 'rooms'].filter(k => getList(k).length).map(k => `<option value="${k}"${k === bgroup ? ' selected' : ''}>${LABELS[k][3]}</option>`).join('')}</select></label>${grp ? `
+    <label style="margin:10px 0 0">Trier par ${LABELS[bgroup][2]}<select id="bt"><option value="">Tous</option>${L.map(t => `<option value="${t.id}"${bfilter === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__none"${bfilter === '__none' ? ' selected' : ''}>${LABELS[bgroup][1]}</option></select></label>` : ''}` : '';
+  const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
   return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
     `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` +
@@ -276,7 +275,7 @@ function pauseDlg(k) {
   dlg.showModal();
 }
 async function saveSettings() {
-  const n = id => +$('#' + id).value, s = { normal: n('s-n'), pause: n('s-p'), from: n('s-f'), to: n('s-t'), week: n('s-w'), prep: n('s-pd'), otMax: n('s-om') };
+  const n = id => +$('#' + id).value, s = { normal: n('s-n'), pause: n('s-p'), from: n('s-f'), to: n('s-t'), week: n('s-w'), prep: n('s-pd'), otMax: n('s-om'), calcMode: $('#s-cm').value };
   if (!(s.normal > 0 && s.normal <= 16) || !(s.otMax > 0 && s.otMax <= 2000) || !(s.prep >= 0 && s.prep <= 600) || !(s.week > 0 && s.week <= 80) || !(s.pause >= 0 && s.pause <= 240) || !(s.from >= 0 && s.to > s.from && s.to <= 24)) return toast('Valeurs invalides');
   settings = s; await putMeta('settings', s); render(); toast('Règles enregistrées');
 }
@@ -323,9 +322,16 @@ async function addItem(k, name) {
 function tagFilterRow() {
   return tags.length ? `<div class="tgs" style="margin:0 0 8px">${tags.map(t => `<button class="tg sel${tagFilter.has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-tf="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : '';
 }
+let openDD = '';
 function renderFormTags() {
   const sel = { tags: new Set(editing.tags || []), entities: new Set(editing.entity ? [editing.entity] : []), rooms: new Set(editing.rooms || []) };
-  for (const k of ['entities', 'rooms', 'tags']) $('#f-' + k).innerHTML = getList(k).map(t => `<button class="tg sel ${CCLS[k]}${sel[k].has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-ft="${t.id}" data-lk="${k}">${esc(t.name)}</button>`).join('') + `<button class="tg add" data-act="newtag" data-lk="${k}">+ ${LABELS[k][2]}</button>`;
+  const title = { entities: 'Maison', rooms: 'Salles', tags: 'Tags' };
+  for (const k of ['entities', 'rooms', 'tags']) {
+    const names = getList(k).filter(t => sel[k].has(t.id)).map(t => t.name), open = openDD === k;
+    const val = names.length ? (names.length > 2 ? `${names.slice(0, 2).join(', ')} +${names.length - 2}` : names.join(', ')) : '—';
+    $('#f-' + k).innerHTML = `<div class="dd${open ? ' open' : ''}"><button type="button" class="ddb" data-dd="${k}" aria-expanded="${open}"><span class="ddl">${title[k]}</span><span class="ddv${names.length ? '' : ' none'}">${esc(val)}</span><span class="ddc">${open ? '▴' : '▾'}</span></button>` +
+      (open ? `<div class="ddp tgs">${getList(k).map(t => `<button class="tg sel ${CCLS[k]}${sel[k].has(t.id) ? ' on' : ''}" style="--tc:${t.c}" data-ft="${t.id}" data-lk="${k}">${esc(t.name)}</button>`).join('')}<button class="tg add" data-act="newtag" data-lk="${k}">+ ${LABELS[k][2]}</button></div>` : '') + '</div>';
+  }
 }
 const listEditor = k => `<div>${getList(k).map(t => `<div class="trow"><button class="tdot" data-tcol="${t.id}" data-lk="${k}" style="background:${t.c}" aria-label="Changer la couleur"></button><input data-tname="${t.id}" data-lk="${k}" value="${esc(t.name)}" maxlength="40"><button class="ghost tdel" data-tdel="${t.id}" data-lk="${k}" aria-label="Supprimer">✕</button></div>`).join('') || '<p class="mut">Rien pour l’instant.</p>'}</div>
   <div class="trow"><input id="t-new-${k}" placeholder="Nouveau : ${LABELS[k][2]}" maxlength="40"><button class="ghost" data-act="tadd" data-lk="${k}">Ajouter</button></div>`;
@@ -334,13 +340,13 @@ function gaugeOT(days, y) {
   const ot = Object.keys(days).filter(k => k.startsWith(y + '-')).reduce((s, k) => s + days[k].ot, 0), max = settings.otMax * 60, p = Math.min(100, Math.round(ot / max * 100)), left = max - ot;
   return `<div class="gauge${ot > max ? ' over' : p >= 80 ? ' warn' : ''}"><div class="gl"><span>Heures sup. ${y} : <b>${F(ot, 1)}</b> sur ${F(max, 1)}</span><span class="mut">${p} %</span></div><div class="gb"><i style="width:${p}%"></i></div><small class="mut">${left >= 0 ? `Il reste ${F(left)} avant le plafond annuel` : `Plafond dépassé de ${F(-left)}`}</small></div>`;
 }
-function normBG() { if (!getList(bgroup).length) { const f = ['tags', 'entities', 'rooms'].find(k => getList(k).length); if (f && f !== bgroup) { bgroup = f; bfilter = ''; } } }
-const bilanEvents = () => (bfilter === '' ? events : bfilter === '__none' ? events.filter(e => !gids(bgroup, e).length) : events.filter(e => gids(bgroup, e).includes(bfilter)));
+function normBG() { if (bgroup !== 'total' && !getList(bgroup).length) { bgroup = 'total'; bfilter = ''; } else if (false) { const f = ['tags', 'entities', 'rooms'].find(k => getList(k).length); if (f && f !== bgroup) { bgroup = f; bfilter = ''; } } }
+const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilter === '__none' ? events.filter(e => !gids(bgroup, e).length) : events.filter(e => gids(bgroup, e).includes(bfilter)));
 
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dd],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
   if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; return; }
   if (d.view) {
@@ -364,9 +370,10 @@ document.addEventListener('click', async e => {
   if (d.th) { localStorage.setItem('theme', d.th); applyTheme(); return render(); }
   if (d.prep !== undefined) { $('#f-prep').value = d.prep; return calcForm(); }
   if (d.tf) { if (tagFilter.has(d.tf)) tagFilter.delete(d.tf); else tagFilter.add(d.tf); return render(); }
+  if (d.dd) { openDD = openDD === d.dd ? '' : d.dd; return renderFormTags(); }
   if (d.ft) {
     const k = d.lk;
-    if (k === 'entities') editing.entity = editing.entity === d.ft ? '' : d.ft;
+    if (k === 'entities') { editing.entity = editing.entity === d.ft ? '' : d.ft; openDD = ''; }
     else { const on = new Set(editing[k]); if (on.has(d.ft)) on.delete(d.ft); else on.add(d.ft); editing[k] = [...on]; }
     return renderFormTags();
   }

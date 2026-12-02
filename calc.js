@@ -27,7 +27,7 @@
   const durations = ev => ({ prep: prepOf(ev), real: len(iv(ev.start, ev.end)) });
   // Regroupe par date (un événement qui passe minuit reste rattaché à sa date de début)
   function byDay(events, o = {}) {
-    const NORM = o.normal ?? NORMAL, PA = o.pause ?? PAUSE, LF = o.from ?? LUNCH_FROM, LT = o.to ?? LUNCH_TO, dp = o.dayPause || {};
+    const NORM = o.normal ?? NORMAL, PA = o.pause ?? PAUSE, LF = o.from ?? LUNCH_FROM, LT = o.to ?? LUNCH_TO, dp = o.dayPause || {}, MODE = o.mode;
     const days = {};
     for (const ev of events) {
       const d = days[ev.date] || (days[ev.date] = { events: [], r: [], prep: 0 });
@@ -49,7 +49,8 @@
       d.pause = Math.min(Math.max(0, PA - gap), win);
       d.manual = dp[k] !== undefined; // pause saisie à la main pour ce jour
       if (d.manual) d.pause = Math.min(dp[k], d.presence);
-      d.total = d.presence - d.pause; // temps travaillé = présence - pause (la préparation n'est PAS comptée)
+      if (MODE === 'event') { d.pause = 0; d.manual = false; d.total = d.span + d.prep; } // option : temps event + préparation, sans pause
+      else d.total = d.presence - d.pause; // défaut : présence - pause (la préparation n'est PAS comptée)
       d.normal = Math.min(d.total, NORM);
       d.ot = Math.max(0, d.total - NORM);
     }
@@ -104,7 +105,7 @@
     });
     const src = data && !Array.isArray(data) ? data : {}, dayPause = {}, st = src.settings;
     for (const [k, v] of Object.entries(src.dayPause || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(+v) && v >= 0 && v <= 480) dayPause[k] = +v;
-    const settings = st && st.normal > 0 && st.normal <= 16 && st.pause >= 0 && st.to > st.from ? { normal: +st.normal, pause: +st.pause, from: +st.from, to: +st.to, week: st.week > 0 && st.week <= 80 ? +st.week : 35, prep: st.prep >= 0 && st.prep <= 600 ? +st.prep : 0, otMax: st.otMax > 0 && st.otMax <= 2000 ? +st.otMax : 220 } : null;
+    const settings = st && st.normal > 0 && st.normal <= 16 && st.pause >= 0 && st.to > st.from ? { normal: +st.normal, pause: +st.pause, from: +st.from, to: +st.to, week: st.week > 0 && st.week <= 80 ? +st.week : 35, prep: st.prep >= 0 && st.prep <= 600 ? +st.prep : 0, otMax: st.otMax > 0 && st.otMax <= 2000 ? +st.otMax : 220, calcMode: st.calcMode === 'event' ? 'event' : 'presence' } : null;
     const cleanList = a => { const out = []; for (const t of Array.isArray(a) ? a : []) if (t && t.id && t.name) out.push({ id: String(t.id), name: String(t.name).slice(0, 40), c: /^#[0-9a-fA-F]{6}$/.test(t.c) ? t.c : '#7c3aed' }); return out; };
     return { ok: errors.length === 0, errors, warnings, events, dayPause, settings, tags: cleanList(src.tags), entities: cleanList(src.entities), rooms: cleanList(src.rooms) };
   }
