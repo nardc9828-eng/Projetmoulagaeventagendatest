@@ -107,7 +107,9 @@
     for (const [k, v] of Object.entries(src.dayPause || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(+v) && v >= 0 && v <= 480) dayPause[k] = +v;
     const settings = st && st.normal > 0 && st.normal <= 16 && st.pause >= 0 && st.to > st.from ? { normal: +st.normal, pause: +st.pause, from: +st.from, to: +st.to, week: st.week > 0 && st.week <= 80 ? +st.week : 35, prep: st.prep >= 0 && st.prep <= 600 ? +st.prep : 0, otMax: st.otMax > 0 && st.otMax <= 2000 ? +st.otMax : 220, calcMode: st.calcMode === 'event' ? 'event' : 'presence' } : null;
     const cleanList = a => { const out = []; for (const t of Array.isArray(a) ? a : []) if (t && t.id && t.name) out.push({ id: String(t.id), name: String(t.name).slice(0, 40), c: /^#[0-9a-fA-F]{6}$/.test(t.c) ? t.c : '#7c3aed' }); return out; };
-    return { ok: errors.length === 0, errors, warnings, events, dayPause, settings, tags: cleanList(src.tags), entities: cleanList(src.entities), rooms: cleanList(src.rooms) };
+    const ids = a => (Array.isArray(a) ? a.map(String) : []);
+    const templates = (Array.isArray(src.templates) ? src.templates : []).filter(t => t && t.id && t.name).map(t => ({ id: String(t.id), name: String(t.name).slice(0, 60), start: RE.test(t.start || '') ? t.start : '', end: RE.test(t.end || '') ? t.end : '', prep: Math.max(0, Math.min(1440, Math.round(+t.prep || 0))), entity: String(t.entity || ''), rooms: ids(t.rooms), tags: ids(t.tags) }));
+    return { ok: errors.length === 0, errors, warnings, events, dayPause, settings, tags: cleanList(src.tags), entities: cleanList(src.entities), rooms: cleanList(src.rooms), templates };
   }
   // Répartition par tag : un événement avec plusieurs tags compte dans chacun
   const TAGCOL = ['#7c3aed', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];
@@ -169,6 +171,17 @@
     }
     return { events, recurring };
   }
-  const api = { groupStats, tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
+  // Repos entre deux journées : écart entre la fin de la dernière journée et le début de la suivante (< min minutes)
+  function rests(events, min = 660) {
+    const d = {};
+    for (const e of events) { const i = iv(e.start, e.end); if (!i) continue; const x = d[e.date] || (d[e.date] = { s: i[0], e: i[1] }); x.s = Math.min(x.s, i[0]); x.e = Math.max(x.e, i[1]); }
+    const ks = Object.keys(d).sort(), out = [];
+    for (let j = 1; j < ks.length; j++) {
+      const n = Math.round((new Date(ks[j] + 'T12:00:00Z') - new Date(ks[j - 1] + 'T12:00:00Z')) / 864e5), gap = n * 1440 + d[ks[j]].s - d[ks[j - 1]].e;
+      if (gap < min) out.push({ date: ks[j], prev: ks[j - 1], gap: Math.max(0, gap) });
+    }
+    return out;
+  }
+  const api = { rests, groupStats, tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
   if (typeof module !== 'undefined') module.exports = api; else g.Calc = api;
 })(this);

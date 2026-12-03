@@ -89,3 +89,5 @@ button.tg.sel.on{background:var(--tc);border-color:var(--tc);color:#fff;opacity:
 .ddb .ddl{flex:none;color:var(--mut);font-size:.85rem;min-width:52px}
 .ddb .ddv{flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.ddb .ddv.none{color:var(--mut);font-weight:400}.ddb .ddc{flex:none;color:var(--mut)}
 .ddp{padding:8px 10px 10px;border-top:1px solid var(--line);margin:0}
+
+@media print{#top,#fab,#vfab,#vlist,.btns,.banner,#toast,.gauge{display:none!important}body{background:#fff!important;color:#000!important}.panel,.st{break-inside:avoid;box-shadow:none}}

@@ -8,6 +8,7 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 const monday = d => addDays(d, -((d.getDay() + 6) % 7));
 const fr = (d, o) => d.toLocaleDateString('fr-FR', o || { day: 'numeric', month: 'short' });
 const F = Calc.fmt;
+const restOf = k => (restCache = restCache || Object.fromEntries(Calc.rests(events).map(r => [r.date, r])))[k];
 const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause, mode: settings.calcMode });
 const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', auto: 'Auto' };
 const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], auto: ['#f0eee9', '#13224f'] };
@@ -18,7 +19,7 @@ const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
 const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0, otMax: 220 };
 let settings = { ...DEF }, dayPause = {}, lastDel = null;
-let tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
+let templates = [], bRange = ['', ''], restCache = null, tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
 let db, events = [], view = 'mois', cur = new Date(), sel = iso(new Date()), q = '', editing = null, pending = null;
 
 /* ---------- Stockage local (IndexedDB) ---------- */
@@ -32,8 +33,8 @@ const tx = (mode, fn, st = 'events') => new Promise((ok, ko) => {
   t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); t.onabort = () => ko(t.error);
 });
 const load = async () => {
-  events = await tx('readonly', s => s.getAll());
-  for (const m of await tx('readonly', s => s.getAll(), 'meta')) { if (m.key === 'settings') settings = { ...DEF, ...m.value }; if (m.key === 'dayPause') dayPause = m.value || {}; if (m.key === 'tags') tags = m.value || []; if (m.key === 'entities') entities = m.value || []; if (m.key === 'rooms') rooms = m.value || []; }
+  restCache = null; events = await tx('readonly', s => s.getAll());
+  for (const m of await tx('readonly', s => s.getAll(), 'meta')) { if (m.key === 'settings') settings = { ...DEF, ...m.value }; if (m.key === 'dayPause') dayPause = m.value || {}; if (m.key === 'tags') tags = m.value || []; if (m.key === 'entities') entities = m.value || []; if (m.key === 'rooms') rooms = m.value || []; if (m.key === 'templates') templates = m.value || []; }
 };
 const putMeta = (key, value) => tx('readwrite', s => s.put({ key, value }), 'meta');
 const save = ev => tx('readwrite', s => s.put(ev));
@@ -62,15 +63,15 @@ function dayBlock(days, k) {
   const x = days[k];
   return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.total)}</b>` : ''}</h3>` +
     (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span>${metaChips(e)}</div>`).join('') +
-      `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span></div>` : '<p class="mut">Aucun événement ce jour.</p>') +
+      `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
     (x && settings.calcMode !== 'event' ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
 function dataView() {
-  const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 30 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
+  const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 7 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
   const inp = (id, l, v, st) => `<label>${l}<input type="number" id="${id}" value="${v}" step="${st}"></label>`;
   return `<div class="panel"><h3>Sauvegarde et export</h3>
     <p>${events.length} événement(s) enregistré(s) sur ce téléphone.</p>
-    <p class="${old ? 'warn' : 'mut'}">${le ? 'Dernier export : ' + fr(new Date(le), { day: 'numeric', month: 'long', year: 'numeric' }) : 'Aucun export réalisé.'}${old ? ' — pensez à exporter ce mois-ci.' : ''}</p>
+    <p class="${old ? 'warn' : 'mut'}">${le ? 'Dernier export : ' + fr(new Date(le), { day: 'numeric', month: 'long', year: 'numeric' }) : 'Aucun export réalisé.'}${old ? ' — rappel hebdomadaire : pensez à exporter.' : ''}</p>
     <div class="btns"><button data-act="export">Exporter (JSON)</button><button data-act="import">Importer / Restaurer</button></div>
     <p class="mut">Le fichier JSON contient événements, pauses et règles : c’est votre sauvegarde, la restauration et le transfert vers l’ordinateur.</p></div>
     <div class="panel"><h3>Autres formats</h3><div class="btns"><button class="ghost" data-act="xlsx">Exporter en Excel (.xlsx)</button><button class="ghost" data-act="ics">Vers l’agenda (.ics)</button><button class="ghost" data-act="icsimport">Depuis l’agenda (.ics)</button></div>
@@ -83,6 +84,7 @@ function dataView() {
     <div class="btns"><button data-act="savesettings">Enregistrer les règles</button></div>
     <p class="mut">S’applique à tout l’historique. Une pause se corrige aussi jour par jour avec le bouton « Ajuster la pause » de chaque journée.</p></div>
     ${listsPanels()}
+    <div class="panel"><h3>Modèles d’événements</h3>${templates.length ? templates.map(t => `<div class="trow"><span style="flex:1">${esc(t.name)} <small class="mut">${t.start ? t.start + '–' + t.end : 'sans horaire'}${t.prep ? ' · prépa ' + F(t.prep) : ''}</small></span><button class="ghost tdel" data-act="deltpl" data-k="${t.id}" aria-label="Supprimer">✕</button></div>`).join('') : '<p class="mut">Aucun modèle. Dans le formulaire d’un événement, « Enregistrer comme modèle » mémorise nom, horaires, préparation, maison, salles et tags.</p>'}</div>
     <div class="panel"><h3>Apparence</h3><div class="thm">${Object.entries(THEMES).map(([k, v]) => `<button data-th="${k}" class="${k === th ? 'on' : ''}"><span class="sw" style="background:${SW(k)}"></span>${v}</button>`).join('')}</div></div>
     <div class="panel"><h3>État du stockage</h3><p class="mut" id="persist">Vérification…</p></div>`;
 }
@@ -124,12 +126,14 @@ function formDlg(ev) {
   editing = { ...ev, tags: [...(ev.tags || [])], rooms: [...(ev.rooms || [])], entity: ev.entity || '' };
   const f = (id, l, v, t) => `<label>${l}<input type="${t || 'time'}" id="${id}" value="${esc(v)}"></label>`;
   dlg.innerHTML = `<h2>${events.some(e => e.id === ev.id) ? 'Modifier l’événement' : 'Nouvel événement'}</h2>
+    ${!events.some(e => e.id === ev.id) && templates.length ? `<div class="mut fl">Modèles</div><div class="chips">${templates.map(t => `<button data-tpl="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : ''}
     <label>Nom<input id="f-name" value="${esc(ev.name)}" placeholder="Ex. Congrès annuel"></label>${f('f-date', 'Date', ev.date, 'date')}
     <fieldset><legend>Horaires de l’événement</legend><div class="row">${f('f-s', 'Début', ev.start)}${f('f-e', 'Fin', ev.end)}</div></fieldset>
     <label>Préparation (minutes)<input type="number" id="f-prep" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).prep}"></label>
     <div class="chips">${[0, 30, 60, 90, 120].map(m => `<button data-prep="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucune'}</button>`).join('')}</div>
     <div id="f-entities"></div><div id="f-rooms"></div><div id="f-tags"></div>
     <p id="f-calc" class="mut"></p><label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
+    <div class="btns"><button class="ghost" data-act="savetpl">☆ Enregistrer comme modèle</button></div>
     <div class="btns"><button class="ghost" data-act="close">Annuler</button><button data-act="save">Enregistrer</button></div>`;
   openDD = ''; calcForm(); renderFormTags(); dlg.showModal();
 }
@@ -159,7 +163,7 @@ function detail(id) {
 
 /* ---------- Export / import ---------- */
 async function exportJSON() {
-  const data = { app: 'agenda-evenements', version: 2, exportedAt: new Date().toISOString(), events, dayPause, settings, tags, entities, rooms };
+  const data = { app: 'agenda-evenements', version: 2, exportedAt: new Date().toISOString(), events, dayPause, settings, tags, entities, rooms, templates };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = `agenda-${iso(new Date())}.json`;
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -169,17 +173,18 @@ async function exportJSON() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
   localStorage.setItem('lastExport', new Date().toISOString()); toast('Fichier exporté'); render();
 }
-async function exportXLSX() {
-  const days = Calc.byDay(events, opts()), h = m => Math.round(m / 60 * 100) / 100, fd = k => k.split('-').reverse().join('/'), B = v => ({ v, b: 1 });
+async function exportXLSX(src = E, suffix = '') {
+  const E = src;
+  const days = Calc.byDay(E, opts()), h = m => Math.round(m / 60 * 100) / 100, fd = k => k.split('-').reverse().join('/'), B = v => ({ v, b: 1 });
   const keys = Object.keys(days).sort(), mo = Calc.monthly(days), S = Calc.sum(keys.map(k => days[k]));
-  const evs = events.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
+  const evs = E.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
     { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Maison', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
     { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].total), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
-    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.total), h(m.ot)]), [B('TOTAL'), B(events.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
+    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.total), h(m.ot)]), [B('TOTAL'), B(E.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
   ];
-  const name = `agenda-${iso(new Date())}.xlsx`, mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const name = `agenda${suffix ? '-' + suffix : ''}-${iso(new Date())}.xlsx`, mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const blob = new Blob([makeXlsx(sheets)], { type: mime }), file = new File([blob], name, { type: mime });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -236,7 +241,7 @@ const BS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année' };
 function bilan(days, ks, S, u, from, to) {
   const card = (v, l, o) => `<div class="st${o ? ' ot' : ''}"><b>${v}</b><span>${l}</span></div>`;
   const row = (a, e, p, w, ot) => `<tr><td>${a}</td><td>${e}</td><td>${p ? F(p) : '–'}</td><td>${w}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
-  const a = iso(from), z = iso(to), grp = bgroup !== 'total', L = grp ? getList(bgroup) : [];
+  const a = iso(from), z = iso(to); bRange = [a, z]; const grp = bgroup !== 'total', L = grp ? getList(bgroup) : [];
   let rows = '';
   if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), m.prep, F(m.total), m.ot)).join('');
   else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), days[k].prep, F(days[k].total), days[k].ot)).join('');
@@ -246,16 +251,28 @@ function bilan(days, ks, S, u, from, to) {
   const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
   return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
-    `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` +
+    `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) +
     (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Travaillé</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td>${F(r.total)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
     (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Travaillé</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
+}
+function cmpPanel(from, u, a, z) {
+  const days = Calc.byDay(events, opts()), y = from.getFullYear(), m = String(from.getMonth() + 1).padStart(2, '0');
+  const k1 = u === 'annee' ? String(y) : `${y}-${m}`, k0 = u === 'annee' ? String(y - 1) : `${y - 1}-${m}`;
+  const lab = k => (u === 'annee' ? k : fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' }));
+  const agg = p => { const ks = Object.keys(days).filter(k => k.startsWith(p)); return { n: ks.length, s: ks.reduce((t, k) => t + days[k].span, 0), t: ks.reduce((t, k) => t + days[k].total, 0), o: ks.reduce((t, k) => t + days[k].ot, 0) }; };
+  const c = agg(k1), r = agg(k0), nr = Calc.rests(events).filter(x => x.date >= a && x.date <= z).length;
+  const dl = v => `<td class="${v > 0 ? 'ot' : ''}">${v === 0 ? '=' : (v > 0 ? '+' : '−') + F(Math.abs(v))}</td>`;
+  const tbl = r.n ? `<table><tr><th></th><th>${lab(k1)}</th><th>${lab(k0)}</th><th>Écart</th></tr>${[['Temps event', 's'], ['Temps travaillé', 't'], ['Heures sup.', 'o']].map(([l, f]) => `<tr><td>${l}</td><td>${F(c[f])}</td><td>${F(r[f])}</td>${dl(c[f] - r[f])}</tr>`).join('')}</table>` : `<p class="mut">Aucune donnée pour ${lab(k0)} : rien à comparer.</p>`;
+  return `<div class="panel"><h3>Comparaison avec l’an dernier</h3>${tbl}${nr ? `<p class="warn">⚠ ${nr} journée(s) avec moins de 11 h de repos sur cette période.</p>` : ''}
+    <div class="btns"><button class="ghost" data-act="xlsxb">Exporter en Excel</button><button class="ghost" data-act="print">PDF / Imprimer</button></div>
+    <p class="mut">L’export reprend la période et le tri choisis ci-dessus (une seule Maison par exemple).</p></div>`;
 }
 function banner() {
   if (!events.length) return '';
   const today = iso(new Date()), todo = events.filter(e => !e.start && e.date <= today).sort((a, b) => a.date.localeCompare(b.date));
   const h = todo.length ? `<div class="banner"><span>${todo.length} événement(s) passé(s) sans horaires réels.</span><button data-id="${todo[0].id}">Compléter</button></div>` : '';
   const ref = localStorage.getItem('lastExport') || localStorage.getItem('firstUse'), n = ref ? Math.floor((Date.now() - new Date(ref)) / 864e5) : 0;
-  return h + (n < 30 ? '' : `<div class="banner"><span>${localStorage.getItem('lastExport') ? `Dernier export il y a ${n} jours.` : 'Vos données n’ont jamais été exportées.'}</span><button data-act="export">Exporter</button></div>`);
+  return h + (n < 7 ? '' : `<div class="banner"><span>${localStorage.getItem('lastExport') ? `Dernier export il y a ${n} jours.` : 'Vos données n’ont jamais été exportées.'}</span><button data-act="export">Exporter</button></div>`);
 }
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 function results() {
@@ -346,7 +363,7 @@ const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilt
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dd],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dd],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
   if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; return; }
   if (d.view) {
@@ -370,6 +387,12 @@ document.addEventListener('click', async e => {
   if (d.th) { localStorage.setItem('theme', d.th); applyTheme(); return render(); }
   if (d.prep !== undefined) { $('#f-prep').value = d.prep; return calcForm(); }
   if (d.tf) { if (tagFilter.has(d.tf)) tagFilter.delete(d.tf); else tagFilter.add(d.tf); return render(); }
+  if (d.tpl) {
+    const t = templates.find(x => x.id === d.tpl); if (!t) return;
+    $('#f-name').value = t.name; $('#f-s').value = t.start; $('#f-e').value = t.end; $('#f-prep').value = t.prep;
+    editing.entity = byId('entities', t.entity) ? t.entity : ''; editing.rooms = t.rooms.filter(i => byId('rooms', i)); editing.tags = t.tags.filter(i => byId('tags', i));
+    calcForm(); return renderFormTags();
+  }
   if (d.dd) { openDD = openDD === d.dd ? '' : d.dd; return renderFormTags(); }
   if (d.ft) {
     const k = d.lk;
@@ -400,6 +423,14 @@ document.addEventListener('click', async e => {
     case 'export': return exportJSON();
     case 'ics': return exportICS();
     case 'xlsx': return exportXLSX();
+    case 'xlsxb': { const sub = bgroup !== 'total' && bfilter && bfilter !== '__none' ? (byId(bgroup, bfilter) || {}).name : ''; return exportXLSX(bilanEvents().filter(e => e.date >= bRange[0] && e.date <= bRange[1]), (sub || '').replace(/[^\w\u00C0-\u017F-]+/g, '_')); }
+    case 'print': return window.print();
+    case 'savetpl': {
+      const g = i => $('#' + i).value.trim(), name = g('f-name'); if (!name) return toast('Donnez d’abord un nom à l’événement');
+      const t = { id: Calc.uid(), name, start: g('f-s'), end: g('f-e'), prep: Math.max(0, Math.round(+g('f-prep') || 0)), entity: editing.entity || '', rooms: editing.rooms || [], tags: editing.tags || [] };
+      templates = [...templates.filter(x => x.name.toLowerCase() !== name.toLowerCase()), t]; await putMeta('templates', templates); return toast('Modèle enregistré');
+    }
+    case 'deltpl': templates = templates.filter(x => x.id !== d.k); await putMeta('templates', templates); return render();
     case 'tadd': { const i = $('#t-new-' + d.lk); if (i.value.trim()) await addItem(d.lk, i.value.trim()); return render(); }
     case 'newtag': {
       const k = d.lk, n = prompt(`Nom ${k === 'entities' ? 'de la maison' : k === 'rooms' ? 'de la salle' : 'du tag'}`);
@@ -413,6 +444,7 @@ document.addEventListener('click', async e => {
       if (d.act === 'replace' && !confirm('Remplacer TOUTES les données actuelles par celles du fichier ?')) return;
       await bulk(pending.events, d.act === 'replace');
       dayPause = d.act === 'replace' ? { ...pending.dayPause } : { ...dayPause, ...pending.dayPause }; await putMeta('dayPause', dayPause);
+      templates = d.act === 'replace' ? [...(pending.templates || [])] : [...templates, ...(pending.templates || []).filter(t => !templates.some(x => x.id === t.id))]; await putMeta('templates', templates);
       for (const k of ['tags', 'entities', 'rooms']) { setList(k, d.act === 'replace' ? [...(pending[k] || [])] : mergeTags(getList(k), pending[k] || [])); await putMeta(k, getList(k)); }
       if (d.act === 'replace' && pending.settings) { settings = { ...DEF, ...pending.settings }; await putMeta('settings', settings); } await load(); dlg.close(); render(); return toast(`${pending.events.length} événement(s) importé(s)`);
   }
