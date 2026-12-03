@@ -9,7 +9,7 @@ const monday = d => addDays(d, -((d.getDay() + 6) % 7));
 const fr = (d, o) => d.toLocaleDateString('fr-FR', o || { day: 'numeric', month: 'short' });
 const F = Calc.fmt;
 const restOf = k => (restCache = restCache || Object.fromEntries(Calc.rests(events).map(r => [r.date, r])))[k];
-const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause, mode: settings.calcMode });
+const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause });
 const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', auto: 'Auto' };
 const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], auto: ['#f0eee9', '#13224f'] };
 const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
@@ -48,23 +48,23 @@ function toast(t, undo) {
 
 /* ---------- Rendu ---------- */
 const times = e => (e.start ? `${e.start} → ${e.end}` : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (Calc.durations(e).prep ? ` · prépa ${F(Calc.durations(e).prep)}` : '');
-const stats = (n, S) => `<div class="stats">${[[n, 'Événements'], [F(S.span, 1), 'Temps event'], [F(S.total, 1), 'Travaillé']].map(([v, l]) => `<div class="st"><b>${v}</b><span>${l}</span></div>`).join('')}<div class="st ot"><b>${F(S.ot, 1)}</b><span>Heures sup.</span></div></div>`;
+const stats = (n, S) => `<div class="stats">${[[n, 'Événements'], [F(S.span, 1), 'Temps event']].map(([v, l]) => `<div class="st"><b>${v}</b><span>${l}</span></div>`).join('')}<div class="st ot"><b>${F(S.ot, 1)}</b><span>Heures sup.</span></div></div>`;
 
 function cal(days, first) {
   const m = first.getMonth(), t = iso(new Date()), last = new Date(first.getFullYear(), m + 1, 0);
   let h = '<div class="cal">' + ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<i>${x}</i>`).join('');
   for (let d = monday(first); d <= last || (d.getDay() + 6) % 7 !== 0; d = addDays(d, 1)) {
     const k = iso(d), x = days[k];
-    h += `<button data-sel="${k}" class="${d.getMonth() !== m ? 'out ' : ''}${k === t ? 'today ' : ''}${k === sel ? 'sel' : ''}"><span>${d.getDate()}</span>${x ? `<small>${x.total ? F(x.total, 1) : '…'}</small>${x.ot ? `<em>+${F(x.ot, 1)}</em>` : ''}` : ''}</button>`;
+    h += `<button data-sel="${k}" class="${d.getMonth() !== m ? 'out ' : ''}${k === t ? 'today ' : ''}${k === sel ? 'sel' : ''}"><span>${d.getDate()}</span>${x ? `<small>${x.span ? F(x.span, 1) : '…'}</small>${x.ot ? `<em>+${F(x.ot, 1)}</em>` : ''}` : ''}</button>`;
   }
   return h + '</div>';
 }
 function dayBlock(days, k) {
   const x = days[k];
-  return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.total)}</b>` : ''}</h3>` +
+  return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.span)}</b>` : ''}</h3>` +
     (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span>${metaChips(e)}</div>`).join('') +
       `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
-    (x && settings.calcMode !== 'event' ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
+    (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
 function dataView() {
   const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 7 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
@@ -80,7 +80,6 @@ function dataView() {
     <div class="row">${inp('s-f', 'Pause entre (h)', settings.from, '0.5')}${inp('s-t', 'et (h)', settings.to, '0.5')}</div>
     <div class="row">${inp('s-w', 'Objectif par semaine (h)', settings.week, '0.5')}${inp('s-pd', 'Préparation par défaut (min)', settings.prep, '5')}</div>
     <div class="row">${inp('s-om', 'Plafond heures sup. par an (h)', settings.otMax, '1')}</div>
-    <label>Temps travaillé calculé comme<select id="s-cm"><option value="presence"${settings.calcMode !== 'event' ? ' selected' : ''}>Présence − pause (préparation à part)</option><option value="event"${settings.calcMode === 'event' ? ' selected' : ''}>Temps event + préparation (sans pause)</option></select></label>
     <div class="btns"><button data-act="savesettings">Enregistrer les règles</button></div>
     <p class="mut">S’applique à tout l’historique. Une pause se corrige aussi jour par jour avec le bouton « Ajuster la pause » de chaque journée.</p></div>
     ${listsPanels()}
@@ -100,15 +99,15 @@ function render() {
   let b = '';
   if (view !== 'data') {
     const [from, to, label] = range(u), a = iso(from), z = iso(to);
-    $('#top').innerHTML = `<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button>`;
+    $('#top').innerHTML = `<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
     if (view === 'bilan') b = bilan(days, ks, PS, u, from, to);
     else {
       if (view === 'jour') sel = a;
-      b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.total) : '') +
+      b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.span) : '') +
         (view === 'jour' ? dayBlock(days, a) : view === 'mois' ? cal(days, from) + dayBlock(days, sel) : view === 'annee' ? year(days, from) : Array.from({ length: 7 }, (_, i) => dayBlock(days, iso(addDays(from, i)))).join(''));
     }
-  } else { $('#top').innerHTML = `<h1>Données</h1>`; b = dataView(); }
+  } else { $('#top').innerHTML = `<h1>Données</h1><button data-act="search" aria-label="Rechercher">🔍</button>`; b = dataView(); }
   $('#main').innerHTML = banner() + b;
   $('#vfab').innerHTML = `${VIEWS[view]} <span aria-hidden="true">▴</span>`;
   $('#vlist').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}">${v}</button>`).join('');
@@ -127,7 +126,7 @@ function formDlg(ev) {
   const f = (id, l, v, t) => `<label>${l}<input type="${t || 'time'}" id="${id}" value="${esc(v)}"></label>`;
   dlg.innerHTML = `<h2>${events.some(e => e.id === ev.id) ? 'Modifier l’événement' : 'Nouvel événement'}</h2>
     ${!events.some(e => e.id === ev.id) && templates.length ? `<div class="mut fl">Modèles</div><div class="chips">${templates.map(t => `<button data-tpl="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : ''}
-    <label>Nom<input id="f-name" value="${esc(ev.name)}" placeholder="Ex. Congrès annuel"></label>${f('f-date', 'Date', ev.date, 'date')}
+    <label>Nom<input id="f-name" value="${esc(ev.name)}" placeholder="Ex. Congrès annuel"></label>${f('f-date', 'Date', ev.date, 'date')}${!events.some(e => e.id === ev.id) ? '<label>Jusqu’au (salon sur plusieurs jours, facultatif)<input type="date" id="f-date2" value=""></label><div id="f-days"></div>' : ''}
     <fieldset><legend>Horaires de l’événement</legend><div class="row">${f('f-s', 'Début', ev.start)}${f('f-e', 'Fin', ev.end)}</div></fieldset>
     <label>Préparation (minutes)<input type="number" id="f-prep" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).prep}"></label>
     <div class="chips">${[0, 30, 60, 90, 120].map(m => `<button data-prep="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucune'}</button>`).join('')}</div>
@@ -142,13 +141,26 @@ function calcForm() {
   $('#f-calc').textContent = `Durée : ${F(Calc.durations({ start: v('f-s'), end: v('f-e') }).real)}${s !== null && e !== null && e < s ? ' (finit après minuit)' : ''}${+v('f-prep') ? ` · Préparation : ${F(+v('f-prep'))}` : ''}`;
 }
 const blank = d => { let t = {}; try { t = JSON.parse(localStorage.getItem('lastTimes') || '{}'); } catch (e) {} return { id: Calc.uid(), name: '', date: d || sel, prepStart: '', prepEnd: '', start: t.start || '', end: t.end || '', comment: '', prep: settings.prep }; };
+function mdRender() {
+  const a = $('#f-date').value, b = $('#f-date2') && $('#f-date2').value, box = $('#f-days'); if (!box) return;
+  if (!a || !b || b <= a) { box.innerHTML = ''; return; }
+  const ds = []; for (let d = pd(a), i = 0; iso(d) <= b && i < 31; d = addDays(d, 1), i++) ds.push(iso(d));
+  const old = {}; box.querySelectorAll('[data-md]').forEach(i => { old[i.dataset.md + i.dataset.k] = i.value; });
+  box.innerHTML = '<fieldset><legend>Horaires de chaque jour</legend>' + ds.map(k => `<div class="row"><label>${fr(pd(k), { weekday: 'short', day: 'numeric', month: 'short' })} · début<input type="time" data-md="${k}" data-k="s" value="${old[k + 's'] ?? $('#f-s').value}"></label><label>fin<input type="time" data-md="${k}" data-k="e" value="${old[k + 'e'] ?? $('#f-e').value}"></label></div>`).join('') + '<p class="mut">Un événement est créé par jour. La préparation est comptée le premier jour.</p></fieldset>';
+}
 async function saveForm() {
   const g = i => $('#' + i).value.trim();
   const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c'), tags: editing.tags || [], entity: editing.entity || '', rooms: editing.rooms || [] };
   if (!ev.name || !ev.date) return toast('Le nom et la date sont obligatoires');
   if (!ev.start !== !ev.end) return toast('Renseignez le début ET la fin');
-  try { await save(ev); await load(); localStorage.setItem('lastTimes', JSON.stringify({ start: ev.start, end: ev.end })); } catch (e) { return toast('Échec de l’enregistrement'); }
-  sel = ev.date; cur = pd(ev.date); dlg.close(); render(); toast('Enregistré');
+  let list = [ev]; const md = [...document.querySelectorAll('#f-days [data-md]')];
+  if (md.length) {
+    const by = {}; md.forEach(i => { (by[i.dataset.md] = by[i.dataset.md] || {})[i.dataset.k] = i.value; });
+    list = Object.keys(by).sort().map((k, i) => ({ ...ev, id: i ? Calc.uid() : ev.id, date: k, start: by[k].s, end: by[k].e, prep: i ? 0 : ev.prep }));
+    if (list.some(x => !x.start !== !x.end)) return toast('Renseignez début ET fin pour chaque jour');
+  }
+  try { for (const x of list) await save(x); await load(); localStorage.setItem('lastTimes', JSON.stringify({ start: list[0].start, end: list[0].end })); } catch (e) { return toast('Échec de l’enregistrement'); }
+  ev.date = list[0].date; sel = ev.date; cur = pd(ev.date); dlg.close(); render(); toast(list.length > 1 ? `${list.length} jours enregistrés` : 'Enregistré');
 }
 function detail(id) {
   const e = events.find(x => x.id === id); if (!e) return;
@@ -156,7 +168,7 @@ function detail(id) {
   dlg.innerHTML = `<h2>${esc(e.name)}</h2><p class="mut">${fr(pd(e.date), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
     <p><b>Horaires</b> : ${e.start ? `${e.start} → ${e.end} (${F(d.real)})` : '—'}</p>${d.prep ? `<p><b>Préparation</b> : ${F(d.prep)}</p>` : ''}${detailMeta(e)}
     ${e.comment ? `<p>${esc(e.comment).replace(/\n/g, '<br>')}</p>` : ''}
-    <div class="chips"><span>Temps event ${F(x.span)}</span><span>Travaillé ${F(x.total)}</span><span class="${x.ot ? 'ot' : ''}">Sup. ${F(x.ot)}</span></div>
+    <div class="chips"><span>Temps event ${F(x.span)}</span><span class="${x.ot ? 'ot' : ''}">Sup. ${F(x.ot)}</span></div>
     <div class="btns"><button class="ghost" data-act="close">Fermer</button><button data-act="dup" data-id="${e.id}">Dupliquer</button><button data-act="edit" data-id="${e.id}">Modifier</button><button class="danger" data-act="del" data-id="${e.id}">Supprimer</button></div>`;
   dlg.showModal();
 }
@@ -181,8 +193,8 @@ async function exportXLSX(src = E, suffix = '') {
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
     { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Maison', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
-    { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].total), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
-    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours travaillés', 'Temps event (h)', 'Préparation (h)', 'Temps travaillé (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.total), h(m.ot)]), [B('TOTAL'), B(E.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.total)), B(h(S.ot))]] },
+    { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.ot))]] },
+    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours d’activité', 'Temps event (h)', 'Préparation (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.ot)]), [B('TOTAL'), B(E.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.ot))]] },
   ];
   const name = `agenda${suffix ? '-' + suffix : ''}-${iso(new Date())}.xlsx`, mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const blob = new Blob([makeXlsx(sheets)], { type: mime }), file = new File([blob], name, { type: mime });
@@ -231,8 +243,8 @@ function year(days, from) {
   let h = gaugeOT(days, String(y)) + `<input id="q" type="search" placeholder="Rechercher un événement (nom, mois, commentaire)" value="${esc(q)}">${tagFilterRow()}<div id="res">${results()}</div><div class="yr">`;
   for (let m = 0; m < 12; m++) {
     const first = new Date(y, m, 1), last = new Date(y, m + 1, 0).getDate(), off = (first.getDay() + 6) % 7, s = mo[pad(m + 1)];
-    h += `<div class="mm"><button class="mt" data-ym="${y}-${pad(m + 1)}"><span>${fr(first, { month: 'long' })}</span>${s ? `<small>${s.evenements} évt · ${F(s.total, 1)}</small>` : ''}</button><div class="mg">${'<i></i>'.repeat(off)}`;
-    for (let d = 1; d <= last; d++) { const k = `${y}-${pad(m + 1)}-${pad(d)}`, x = days[k]; h += `<button data-sel="${k}" aria-label="${k}" class="${x ? (x.ot ? 'o' : x.total ? 'e' : 'p') : ''}${k === t ? ' t' : ''}">${d}</button>`; }
+    h += `<div class="mm"><button class="mt" data-ym="${y}-${pad(m + 1)}"><span>${fr(first, { month: 'long' })}</span>${s ? `<small>${s.evenements} évt · ${F(s.span, 1)}</small>` : ''}</button><div class="mg">${'<i></i>'.repeat(off)}`;
+    for (let d = 1; d <= last; d++) { const k = `${y}-${pad(m + 1)}-${pad(d)}`, x = days[k]; h += `<button data-sel="${k}" aria-label="${k}" class="${x ? (x.ot ? 'o' : x.span ? 'e' : 'p') : ''}${k === t ? ' t' : ''}">${d}</button>`; }
     h += '</div></div>';
   }
   return h + '</div><p class="mut"><b class="lgd e"></b> jour avec événement · <b class="lgd o"></b> avec heures sup. · <b class="lgd p"></b> à compléter · touchez un jour ou un mois pour l’ouvrir</p>';
@@ -240,29 +252,29 @@ function year(days, from) {
 const BS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année' };
 function bilan(days, ks, S, u, from, to) {
   const card = (v, l, o) => `<div class="st${o ? ' ot' : ''}"><b>${v}</b><span>${l}</span></div>`;
-  const row = (a, e, p, w, ot) => `<tr><td>${a}</td><td>${e}</td><td>${p ? F(p) : '–'}</td><td>${w}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
+  const row = (a, e, p, ot) => `<tr><td>${a}</td><td>${e}</td><td>${p ? F(p) : '–'}</td><td class="${ot ? 'ot' : ''}">${F(ot)}</td></tr>`;
   const a = iso(from), z = iso(to); bRange = [a, z]; const grp = bgroup !== 'total', L = grp ? getList(bgroup) : [];
   let rows = '';
-  if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), m.prep, F(m.total), m.ot)).join('');
-  else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), days[k].prep, F(days[k].total), days[k].ot)).join('');
+  if (u === 'annee') rows = Calc.monthly(Object.fromEntries(ks.map(k => [k, days[k]]))).map(m => row(fr(new Date(from.getFullYear(), +m.month.slice(5) - 1, 1), { month: 'long' }), F(m.span), m.prep, m.ot)).join('');
+  else if (u !== 'jour') rows = ks.map(k => row(fr(pd(k), { weekday: 'short', day: 'numeric' }), F(days[k].span), days[k].prep, days[k].ot)).join('');
   const any = tags.length || entities.length || rooms.length;
   const gsel = any ? `<label style="margin:10px 0 0">Regrouper par<select id="bg"><option value="total">Total</option>${['tags', 'entities', 'rooms'].filter(k => getList(k).length).map(k => `<option value="${k}"${k === bgroup ? ' selected' : ''}>${LABELS[k][3]}</option>`).join('')}</select></label>${grp ? `
     <label style="margin:10px 0 0">Trier par ${LABELS[bgroup][2]}<select id="bt"><option value="">Tous</option>${L.map(t => `<option value="${t.id}"${bfilter === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__none"${bfilter === '__none' ? ' selected' : ''}>${LABELS[bgroup][1]}</option></select></label>` : ''}` : '';
   const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
   return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
-    `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.total, 1), 'Temps travaillé')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) +
-    (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Travaillé</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td>${F(r.total)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
-    (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Travaillé</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
+    `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) +
+    (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
+    (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
 }
 function cmpPanel(from, u, a, z) {
   const days = Calc.byDay(events, opts()), y = from.getFullYear(), m = String(from.getMonth() + 1).padStart(2, '0');
   const k1 = u === 'annee' ? String(y) : `${y}-${m}`, k0 = u === 'annee' ? String(y - 1) : `${y - 1}-${m}`;
   const lab = k => (u === 'annee' ? k : fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' }));
-  const agg = p => { const ks = Object.keys(days).filter(k => k.startsWith(p)); return { n: ks.length, s: ks.reduce((t, k) => t + days[k].span, 0), t: ks.reduce((t, k) => t + days[k].total, 0), o: ks.reduce((t, k) => t + days[k].ot, 0) }; };
+  const agg = p => { const ks = Object.keys(days).filter(k => k.startsWith(p)); return { n: ks.length, s: ks.reduce((t, k) => t + days[k].span, 0), o: ks.reduce((t, k) => t + days[k].ot, 0) }; };
   const c = agg(k1), r = agg(k0), nr = Calc.rests(events).filter(x => x.date >= a && x.date <= z).length;
   const dl = v => `<td class="${v > 0 ? 'ot' : ''}">${v === 0 ? '=' : (v > 0 ? '+' : '−') + F(Math.abs(v))}</td>`;
-  const tbl = r.n ? `<table><tr><th></th><th>${lab(k1)}</th><th>${lab(k0)}</th><th>Écart</th></tr>${[['Temps event', 's'], ['Temps travaillé', 't'], ['Heures sup.', 'o']].map(([l, f]) => `<tr><td>${l}</td><td>${F(c[f])}</td><td>${F(r[f])}</td>${dl(c[f] - r[f])}</tr>`).join('')}</table>` : `<p class="mut">Aucune donnée pour ${lab(k0)} : rien à comparer.</p>`;
+  const tbl = r.n ? `<table><tr><th></th><th>${lab(k1)}</th><th>${lab(k0)}</th><th>Écart</th></tr>${[['Temps event', 's'], ['Heures sup.', 'o']].map(([l, f]) => `<tr><td>${l}</td><td>${F(c[f])}</td><td>${F(r[f])}</td>${dl(c[f] - r[f])}</tr>`).join('')}</table>` : `<p class="mut">Aucune donnée pour ${lab(k0)} : rien à comparer.</p>`;
   return `<div class="panel"><h3>Comparaison avec l’an dernier</h3>${tbl}${nr ? `<p class="warn">⚠ ${nr} journée(s) avec moins de 11 h de repos sur cette période.</p>` : ''}
     <div class="btns"><button class="ghost" data-act="xlsxb">Exporter en Excel</button><button class="ghost" data-act="print">PDF / Imprimer</button></div>
     <p class="mut">L’export reprend la période et le tri choisis ci-dessus (une seule Maison par exemple).</p></div>`;
@@ -280,6 +292,15 @@ function results() {
   const l = events.filter(e => (!t || norm(`${e.name} ${e.comment} ${e.date} ${fr(pd(e.date), { month: 'long', year: 'numeric' })} ${metaNames(e)}`).includes(t)) && tf.every(i => (e.tags || []).includes(i))).sort((a, b) => b.date.localeCompare(a.date));
   return `<p class="mut">${l.length} résultat(s)${l.length > 40 ? ' (40 premiers)' : ''}</p>` + l.slice(0, 40).map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${fr(pd(e.date), { day: 'numeric', month: 'short', year: 'numeric' })} · ${times(e)}</span>${metaChips(e)}</div>`).join('');
 }
+function searchDlg() {
+  dlg.innerHTML = '<h2>Rechercher</h2><input id="gq" type="search" placeholder="Nom, commentaire, tag, maison, salle, mois…" autocomplete="off"><div id="gres">' + gsearch() + '</div><div class="btns"><button class="ghost" data-act="close">Fermer</button></div>';
+  dlg.showModal(); $('#gq').focus();
+}
+function gsearch() {
+  const el = $('#gq'), sq = q, st = tagFilter; q = el ? el.value : ''; tagFilter = new Set();
+  const h = results(); q = sq; tagFilter = st;
+  return h || '<p class="mut">Tapez pour chercher dans tous vos événements, toutes vues confondues.</p>';
+}
 function gauge(total) {
   const goal = settings.week * 60, p = Math.min(100, Math.round(total / goal * 100)), diff = total - goal;
   return `<div class="gauge${diff > 0 ? ' over' : ''}"><div class="gl"><span><b>${F(total, 1)}</b> sur ${F(goal, 1)}</span><span class="mut">${p} %</span></div><div class="gb"><i style="width:${p}%"></i></div><small class="mut">${diff > 0 ? `+${F(diff)} au-dessus de l’objectif` : diff < 0 ? `Il reste ${F(-diff)}` : 'Objectif atteint'}</small></div>`;
@@ -292,7 +313,7 @@ function pauseDlg(k) {
   dlg.showModal();
 }
 async function saveSettings() {
-  const n = id => +$('#' + id).value, s = { normal: n('s-n'), pause: n('s-p'), from: n('s-f'), to: n('s-t'), week: n('s-w'), prep: n('s-pd'), otMax: n('s-om'), calcMode: $('#s-cm').value };
+  const n = id => +$('#' + id).value, s = { normal: n('s-n'), pause: n('s-p'), from: n('s-f'), to: n('s-t'), week: n('s-w'), prep: n('s-pd'), otMax: n('s-om'), calcMode: 'presence' };
   if (!(s.normal > 0 && s.normal <= 16) || !(s.otMax > 0 && s.otMax <= 2000) || !(s.prep >= 0 && s.prep <= 600) || !(s.week > 0 && s.week <= 80) || !(s.pause >= 0 && s.pause <= 240) || !(s.from >= 0 && s.to > s.from && s.to <= 24)) return toast('Valeurs invalides');
   settings = s; await putMeta('settings', s); render(); toast('Règles enregistrées');
 }
@@ -422,6 +443,7 @@ document.addEventListener('click', async e => {
     case 'savesettings': return saveSettings();
     case 'export': return exportJSON();
     case 'ics': return exportICS();
+    case 'search': return searchDlg();
     case 'xlsx': return exportXLSX();
     case 'xlsxb': { const sub = bgroup !== 'total' && bfilter && bfilter !== '__none' ? (byId(bgroup, bfilter) || {}).name : ''; return exportXLSX(bilanEvents().filter(e => e.date >= bRange[0] && e.date <= bRange[1]), (sub || '').replace(/[^\w\u00C0-\u017F-]+/g, '_')); }
     case 'print': return window.print();
@@ -452,6 +474,8 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { q = e.target.value; $('#res').innerHTML = results(); }
+  else if (e.target.id === 'gq') $('#gres').innerHTML = gsearch();
+  else if (e.target.id === 'f-date' || e.target.id === 'f-date2') { mdRender(); calcForm(); }
   else if (e.target.id && e.target.id.startsWith('i-')) icsPreview();
   else if (dlg.open && e.target.id && e.target.id.startsWith('f-')) calcForm();
 });
