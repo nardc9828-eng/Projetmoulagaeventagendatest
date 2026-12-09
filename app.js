@@ -72,7 +72,7 @@ function dataView() {
   return `<div class="panel"><h3>Sauvegarde et export</h3>
     <p>${events.length} événement(s) enregistré(s) sur ce téléphone.</p>
     <p class="${old ? 'warn' : 'mut'}">${le ? 'Dernier export : ' + fr(new Date(le), { day: 'numeric', month: 'long', year: 'numeric' }) : 'Aucun export réalisé.'}${old ? ' — rappel hebdomadaire : pensez à exporter.' : ''}</p>
-    <div class="btns"><button data-act="export">Exporter (JSON)</button><button data-act="import">Importer / Restaurer</button></div>
+    <div class="btns"><button data-act="export">Partager / exporter (JSON)</button><button data-act="import">Importer / Restaurer</button></div>
     <p class="mut">Le fichier JSON contient événements, pauses et règles : c’est votre sauvegarde, la restauration et le transfert vers l’ordinateur.</p></div>
     <div class="panel"><h3>Autres formats</h3><div class="btns"><button class="ghost" data-act="xlsx">Exporter en Excel (.xlsx)</button><button class="ghost" data-act="ics">Vers l’agenda (.ics)</button><button class="ghost" data-act="icsimport">Depuis l’agenda (.ics)</button></div>
     <p class="mut">Excel : tous vos événements, avec un récapitulatif par jour et par mois. Le .ics échange avec l’agenda du téléphone. Ni l’un ni l’autre ne remplace la sauvegarde JSON.</p></div>
@@ -263,7 +263,7 @@ function bilan(days, ks, S, u, from, to) {
   const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
   return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
-    `<div class="stats">${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) +
+    `<div class="stats s4">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) +
     (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
     (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
 }
@@ -284,7 +284,7 @@ function banner() {
   const today = iso(new Date()), todo = events.filter(e => !e.start && e.date <= today).sort((a, b) => a.date.localeCompare(b.date));
   const h = todo.length ? `<div class="banner"><span>${todo.length} événement(s) passé(s) sans horaires réels.</span><button data-id="${todo[0].id}">Compléter</button></div>` : '';
   const ref = localStorage.getItem('lastExport') || localStorage.getItem('firstUse'), n = ref ? Math.floor((Date.now() - new Date(ref)) / 864e5) : 0;
-  return h + (n < 7 ? '' : `<div class="banner"><span>${localStorage.getItem('lastExport') ? `Dernier export il y a ${n} jours.` : 'Vos données n’ont jamais été exportées.'}</span><button data-act="export">Exporter</button></div>`);
+  return h + (n < 7 ? '' : `<div class="banner"><span>${localStorage.getItem('lastExport') ? `Dernier export il y a ${n} jours.` : 'Vos données n’ont jamais été exportées.'}</span><button data-act="export">Partager</button></div>`);
 }
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 function results() {

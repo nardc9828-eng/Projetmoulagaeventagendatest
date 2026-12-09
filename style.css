@@ -94,3 +94,4 @@ button.tg.sel.on{background:var(--tc);border-color:var(--tc);color:#fff;opacity:
 
 #gq{width:100%;margin-bottom:8px}
 #top button[data-act=search]{font-size:1.15rem}
+.stats.s4{grid-template-columns:repeat(4,1fr);gap:6px}.stats.s4 .st b{font-size:1.02rem}.stats.s4 .st span{font-size:.68rem}
