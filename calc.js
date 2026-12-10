@@ -123,20 +123,30 @@
   }
   const tagStats = (events, tags, o) => groupStats(events, tags, e => e.tags || [], o, 'Sans tag');
   // Export .ics (agenda du téléphone / ordinateur). Heures "flottantes" = heure locale.
-  function toICS(events) {
+  function toICS(events, o = {}) {
     const esc = t => String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
     const ymd = d => d.replace(/-/g, ''), p2 = n => String(n).padStart(2, '0');
     const hm = t => { const [h, m] = t.split(':'); return p2(h) + m + '00'; };
     const nextDay = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + 1); return x.getFullYear() + p2(x.getMonth() + 1) + p2(x.getDate()); };
-    const fold = l => l.length <= 73 ? l : l.match(/.{1,73}/g).join('\r\n ');
+    const te = new TextEncoder();
+    const fold = l => { // lignes de 75 octets maximum (UTF-8), coupure sur un caractère entier
+      if (te.encode(l).length <= 75) return l;
+      const out = []; let cur = '', n = 0, lim = 75;
+      for (const ch of l) { const b = te.encode(ch).length; if (n + b > lim) { out.push(cur); cur = ''; n = 0; lim = 74; } cur += ch; n += b; }
+      out.push(cur); return out.join('\r\n ');
+    };
     const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
-    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Agenda Evenements//FR', 'CALSCALE:GREGORIAN'];
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Agenda Evenements//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Agenda Événements'];
     for (const e of events) {
       L.push('BEGIN:VEVENT', 'UID:' + e.id + '@agenda-evenements', 'DTSTAMP:' + stamp, 'SUMMARY:' + esc(e.name));
       const r = iv(e.start, e.end);
       if (r) L.push('DTSTART:' + ymd(e.date) + 'T' + hm(e.start), 'DTEND:' + (r[1] > 1440 ? nextDay(e.date) : ymd(e.date)) + 'T' + hm(e.end));
       else L.push('DTSTART;VALUE=DATE:' + ymd(e.date), 'DTEND;VALUE=DATE:' + nextDay(e.date));
       if (e.comment) L.push('DESCRIPTION:' + esc(e.comment));
+      if (o.alarm) { // rappel : nombre de minutes avant, ou 'eve' = la veille à 18 h
+        const sm = r ? r[0] : 0, mins = o.alarm === 'eve' ? sm + 360 : +o.alarm;
+        if (mins > 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(e.name), 'TRIGGER:-PT' + mins + 'M', 'END:VALARM');
+      }
       L.push('END:VEVENT');
     }
     L.push('END:VCALENDAR');
@@ -191,6 +201,108 @@
     const n = (now.getFullYear() % 4 === 0 && now.getFullYear() % 100 !== 0) || now.getFullYear() % 400 === 0 ? 366 : 365;
     return Math.round(otMin / el * n);
   }
-  const api = { forecast, rests, groupStats, tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
+  // ---------- Import Excel / CSV ----------
+  function parseCSV(t) {
+    t = t.replace(/^﻿/, '');
+    const first = t.split(/\r?\n/, 1)[0], delim = [';', '\t', ','].map(d => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = []; let r = [], f = '', q = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+      else if (c === '"' && f === '') q = true;
+      else if (c === delim) { r.push(f); f = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; r.push(f); f = ''; rows.push(r); r = []; }
+      else f += c;
+    }
+    if (f !== '' || r.length) { r.push(f); rows.push(r); }
+    return rows;
+  }
+  // Lecture minimale d'un .xlsx (zip « stored » ou « deflate »), première feuille uniquement
+  async function readXlsx(buf) {
+    const b = new Uint8Array(buf), dv = new DataView(buf), dec = new TextDecoder();
+    let e = b.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('zip');
+    const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const files = {};
+    for (let i = 0; i < n; i++) {
+      const m = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+      const name = dec.decode(b.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+      const st = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      files[name] = { m, raw: b.subarray(st, st + cs) };
+    }
+    const get = async name => {
+      const f = files[name]; if (!f) return null;
+      if (f.m === 0) return dec.decode(f.raw);
+      return dec.decode(await new Response(new Blob([f.raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    };
+    const un = s => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-fA-F]+);/g, (m, x) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[x] || (x[1] === 'x' ? String.fromCharCode(parseInt(x.slice(2), 16)) : String.fromCharCode(+x.slice(1)))));
+    const texts = x => [...x.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => un(m[1])).join('');
+    const ss = [], sx = await get('xl/sharedStrings.xml');
+    if (sx) for (const m of sx.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) ss.push(texts(m[1]));
+    const sheet = Object.keys(files).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort((a, b) => parseInt(a.replace(/\D/g, '')) - parseInt(b.replace(/\D/g, '')))[0];
+    const xml = sheet && await get(sheet); if (!xml) throw new Error('feuille');
+    const ci = r => { let k = 0; for (const ch of r.replace(/[^A-Za-z]/g, '').toUpperCase()) k = k * 26 + ch.charCodeAt(0) - 64; return k - 1; };
+    const rows = [];
+    for (const rm of xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      const row = [];
+      for (const cm of (rm[1] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const at = cm[1], r = (at.match(/\br="([^"]+)"/) || [])[1], t = (at.match(/\bt="([^"]+)"/) || [])[1], inner = cm[2] || '', v = (inner.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+        let val = '';
+        if (t === 'inlineStr') val = texts(inner); else if (t === 's') val = ss[+v] ?? ''; else if (t === 'str' || t === 'b' || t === 'e') val = un(v || ''); else if (v !== undefined) val = +v;
+        row[r ? ci(r) : row.length] = val;
+      }
+      rows.push(Array.from(row, x => (x === undefined ? '' : x)));
+    }
+    return rows;
+  }
+  const p2 = n => String(n).padStart(2, '0');
+  function dateOf(v) {
+    const ok = (y, mo, d) => { const t = new Date(Date.UTC(y, mo - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? `${y}-${p2(mo)}-${p2(d)}` : ''; };
+    if (typeof v === 'number') { if (!(v > 20000 && v < 80000)) return ''; const d = new Date(Math.round((v - 25569) * 864e5)); return ok(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); }
+    const s = String(v ?? '').trim(); let m;
+    if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return ok(+m[1], +m[2], +m[3]);
+    if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/))) return ok(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]);
+    return '';
+  }
+  function timeOf(v) {
+    if (typeof v === 'number') { if (!(v >= 0 && v < 1)) return ''; const t = Math.round(v * 1440) % 1440; return `${p2(Math.floor(t / 60))}:${p2(t % 60)}`; }
+    const m = String(v ?? '').trim().match(/^(\d{1,2})\s*[h:Hh]\s*(\d{0,2})/);
+    return m && +m[1] < 24 && +(m[2] || 0) < 60 ? `${p2(+m[1])}:${p2(+(m[2] || 0))}` : '';
+  }
+  // rows -> événements (noms de maison / salles / tags laissés en clair, l'application crée les listes)
+  function rowsToEvents(rows) {
+    const nz = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+    let hi = -1, col = {};
+    for (let i = 0; i < Math.min(rows.length, 8) && hi < 0; i++) {
+      const c = {};
+      (rows[i] || []).forEach((h, j) => {
+        const x = nz(h); if (!x) return;
+        if (c.date === undefined && /^date/.test(x)) c.date = j;
+        else if (c.name === undefined && /^(nom|evenement|titre|intitule|libelle|objet)/.test(x)) c.name = j;
+        else if (c.start === undefined && /^(debut|start|heure de debut)/.test(x)) c.start = j;
+        else if (c.end === undefined && /^(fin|end|heure de fin)/.test(x)) c.end = j;
+        else if (c.prep === undefined && /^prepa/.test(x)) { c.prep = j; c.prepH = /\(h\)|heure/.test(x); }
+        else if (c.entity === undefined && /^(maison|entite)/.test(x)) c.entity = j;
+        else if (c.rooms === undefined && /^salle/.test(x)) c.rooms = j;
+        else if (c.comment === undefined && /^(comment|note|remarque)/.test(x)) c.comment = j;
+        else if (c.tags === undefined && /^tag/.test(x)) c.tags = j;
+      });
+      if (c.date !== undefined && c.name !== undefined) { hi = i; col = c; }
+    }
+    if (hi < 0) return { events: [], skipped: 0, partial: 0, error: 'Colonnes « Date » et « Événement » (ou « Nom ») introuvables dans les premières lignes.' };
+    const out = []; let skipped = 0, partial = 0;
+    const list = v => String(v ?? '').split(/[,;|]/).map(x => x.trim()).filter(Boolean);
+    for (const r of rows.slice(hi + 1)) {
+      if (!r || r.every(x => String(x ?? '').trim() === '')) continue;
+      const name = String(r[col.name] ?? '').trim(), date = dateOf(r[col.date]);
+      if (!name || !date) { skipped++; continue; }
+      let start = col.start === undefined ? '' : timeOf(r[col.start]), end = col.end === undefined ? '' : timeOf(r[col.end]);
+      if (!start !== !end) { start = end = ''; partial++; }
+      let prep = null;
+      if (col.prep !== undefined) { const x = r[col.prep], n = typeof x === 'number' ? x : parseFloat(String(x ?? '').replace(',', '.')); prep = Number.isFinite(n) && n >= 0 ? Math.min(1440, Math.round(col.prepH ? n * 60 : n)) : 0; }
+      out.push({ date, name: name.slice(0, 120), start, end, prep, comment: col.comment === undefined ? '' : String(r[col.comment] ?? '').slice(0, 2000), entityName: col.entity === undefined ? '' : String(r[col.entity] ?? '').trim(), roomNames: col.rooms === undefined ? [] : list(r[col.rooms]), tagNames: col.tags === undefined ? [] : list(r[col.tags]) });
+    }
+    return { events: out, skipped, partial };
+  }
+  const api = { parseCSV, readXlsx, rowsToEvents, forecast, rests, groupStats, tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
   if (typeof module !== 'undefined') module.exports = api; else g.Calc = api;
 })(this);

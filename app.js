@@ -8,17 +8,18 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 const monday = d => addDays(d, -((d.getDay() + 6) % 7));
 const fr = (d, o) => d.toLocaleDateString('fr-FR', o || { day: 'numeric', month: 'short' });
 const F = Calc.fmt;
+const snap = ids => ({ ev: ids.map(id => [id, events.find(e => e.id === id) || null]), recups: { ...recups }, dayPause: { ...dayPause } });
 const restOf = k => (restCache = restCache || Object.fromEntries(Calc.rests(events).map(r => [r.date, r])))[k];
 const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause });
 const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', auto: 'Auto' };
 const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], auto: ['#f0eee9', '#13224f'] };
 const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
-const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', data: 'Données' };
+const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', todo: 'À compléter', data: 'Données' };
 let bscope = localStorage.getItem('bscope') || 'mois';
 const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
 const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0, otMax: 220 };
-let settings = { ...DEF }, dayPause = {}, recups = {}, lastDel = null;
+let settings = { ...DEF }, dayPause = {}, recups = {}, undoSt = null;
 let templates = [], bRange = ['', ''], restCache = null, tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
 let db, events = [], view = 'mois', cur = new Date(), sel = iso(new Date()), q = '', editing = null, pending = null;
 
@@ -74,7 +75,7 @@ function dataView() {
     <p class="${old ? 'warn' : 'mut'}">${le ? 'Dernier export : ' + fr(new Date(le), { day: 'numeric', month: 'long', year: 'numeric' }) : 'Aucun export réalisé.'}${old ? ' — rappel hebdomadaire : pensez à exporter.' : ''}</p>
     <div class="btns"><button data-act="export">Partager / exporter (JSON)</button><button data-act="import">Importer / Restaurer</button></div>
     <p class="mut">Le fichier JSON contient événements, pauses et règles : c’est votre sauvegarde, la restauration et le transfert vers l’ordinateur.</p></div>
-    <div class="panel"><h3>Autres formats</h3><div class="btns"><button class="ghost" data-act="xlsx">Exporter en Excel (.xlsx)</button><button class="ghost" data-act="ics">Vers l’agenda (.ics)</button><button class="ghost" data-act="icsimport">Depuis l’agenda (.ics)</button></div>
+    <div class="panel"><h3>Autres formats</h3><div class="btns"><button class="ghost" data-act="xlsx">Exporter en Excel (.xlsx)</button><button class="ghost" data-act="ics">Vers l’agenda (.ics)</button><button class="ghost" data-act="icsimport">Depuis l’agenda (.ics)</button><button class="ghost" data-act="tabimport">Depuis Excel / CSV</button></div>
     <p class="mut">Excel : tous vos événements, avec un récapitulatif par jour et par mois. Le .ics échange avec l’agenda du téléphone. Ni l’un ni l’autre ne remplace la sauvegarde JSON.</p></div>
     <div class="panel"><h3>Règles de calcul</h3><div class="row">${inp('s-n', 'Travail normal (h/jour)', settings.normal, '0.25')}${inp('s-p', 'Pause (min)', settings.pause, '5')}</div>
     <div class="row">${inp('s-f', 'Pause entre (h)', settings.from, '0.5')}${inp('s-t', 'et (h)', settings.to, '0.5')}</div>
@@ -97,7 +98,7 @@ function render() {
   if (view === 'bilan') normBG();
   const days = Calc.byDay(view === 'bilan' ? bilanEvents() : events, opts()), u = unit();
   let b = '';
-  if (view !== 'data') {
+  if (view !== 'data' && view !== 'todo') {
     const [from, to, label] = range(u), a = iso(from), z = iso(to);
     $('#top').innerHTML = `<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
@@ -107,11 +108,11 @@ function render() {
       b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.span) : '') +
         (view === 'jour' ? dayBlock(days, a) : view === 'mois' ? cal(days, from) + dayBlock(days, sel) : view === 'annee' ? year(days, from) : Array.from({ length: 7 }, (_, i) => dayBlock(days, iso(addDays(from, i)))).join(''));
     }
-  } else { $('#top').innerHTML = `<h1>Données</h1><button data-act="search" aria-label="Rechercher">🔍</button>`; b = dataView(); }
-  $('#main').innerHTML = banner() + b;
+  } else { $('#top').innerHTML = `<h1>${VIEWS[view]}</h1><button data-act="search" aria-label="Rechercher">🔍</button>`; b = view === 'todo' ? todoView() : dataView(); }
+  $('#main').innerHTML = (view === 'todo' ? '' : banner()) + b;
   $('#vfab').innerHTML = `${VIEWS[view]} <span aria-hidden="true">▴</span>`;
-  $('#vlist').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}">${v}</button>`).join('');
-  $('#fab').hidden = view === 'data';
+  $('#vlist').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}">${v}${k === 'todo' && todoList().length ? ` (${todoList().length})` : ''}</button>`).join('');
+  $('#fab').hidden = view === 'data' || view === 'todo';
   if (view === 'data') persistInfo();
 }
 async function persistInfo() {
@@ -159,10 +160,11 @@ async function saveForm() {
     list = Object.keys(by).sort().map((k, i) => ({ ...ev, id: i ? Calc.uid() : ev.id, date: k, start: by[k].s, end: by[k].e, prep: i ? 0 : ev.prep }));
     if (list.some(x => !x.start !== !x.end)) return toast('Renseignez début ET fin pour chaque jour');
   }
+  undoSt = snap(list.map(x => x.id));
   try { for (const x of list) await save(x); await load(); localStorage.setItem('lastTimes', JSON.stringify({ start: list[0].start, end: list[0].end })); } catch (e) { return toast('Échec de l’enregistrement'); }
   const clash = []; for (const x of list) { const a = Calc.iv(x.start, x.end); if (!a || !(x.rooms || []).length) continue;
     for (const o of events) { if (o.date !== x.date || o.id === x.id || o.id === ev.id && list.length === 1) continue; const b = Calc.iv(o.start, o.end), sh = (o.rooms || []).filter(r => x.rooms.includes(r)); if (b && sh.length && a[0] < b[1] && b[0] < a[1]) clash.push(`${(byId('rooms', sh[0]) || {}).name} (${o.name})`); } }
-  ev.date = list[0].date; sel = ev.date; cur = pd(ev.date); dlg.close(); render(); toast((list.length > 1 ? `${list.length} jours enregistrés` : 'Enregistré') + (clash.length ? ` · ⚠ salle déjà prise : ${[...new Set(clash)].join(', ')}` : ''));
+  ev.date = list[0].date; sel = ev.date; cur = pd(ev.date); dlg.close(); render(); toast((list.length > 1 ? `${list.length} jours enregistrés` : 'Enregistré') + (clash.length ? ` · ⚠ salle déjà prise : ${[...new Set(clash)].join(', ')}` : ''), 'Annuler');
 }
 function detail(id) {
   const e = events.find(x => x.id === id); if (!e) return;
@@ -204,11 +206,50 @@ async function exportXLSX(src = E, suffix = '') {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1e4); toast('Fichier Excel prêt');
 }
-async function exportICS() {
-  const name = `agenda-${iso(new Date())}.ics`, blob = new Blob([Calc.toICS(events)], { type: 'text/calendar' }), file = new File([blob], name, { type: 'text/calendar' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+function icsDlg() {
+  let o = {}; try { o = JSON.parse(localStorage.getItem('icsopt') || '{}'); } catch (e) {}
+  const sl = (v, cur) => (v === (cur || '') ? ' selected' : '');
+  dlg.innerHTML = `<h2>Export vers l’agenda</h2>
+    <label>Période<select id="xe-per"><option value="up"${sl('up', o.per || 'up')}>À partir d’aujourd’hui</option><option value="all"${sl('all', o.per)}>Tout l’historique</option><option value="view"${sl('view', o.per)}>Mois affiché</option></select></label>
+    <label>Rappel dans l’agenda<select id="xe-al"><option value=""${sl('', o.al)}>Aucun</option><option value="eve"${sl('eve', o.al)}>La veille à 18 h</option><option value="60"${sl('60', o.al)}>1 h avant</option><option value="30"${sl('30', o.al)}>30 min avant</option><option value="15"${sl('15', o.al)}>15 min avant</option></select></label>
+    <p class="mut">iPhone : « Ouvrir dans l’agenda » propose directement « Ajouter tout ». Sinon, « Enregistrer / partager », puis ouvrez le fichier .ics depuis Fichiers et touchez « Ajouter tout ».</p>
+    <div class="btns"><button class="ghost" data-act="close">Annuler</button><button class="ghost" data-act="icsgo" data-m="share">Enregistrer / partager</button><button data-act="icsgo" data-m="open">Ouvrir dans l’agenda</button></div>`;
+  dlg.showModal();
+}
+async function exportICS(mode) {
+  const per = $('#xe-per').value, al = $('#xe-al').value; try { localStorage.setItem('icsopt', JSON.stringify({ per, al })); } catch (e) {}
+  const today = iso(new Date()), ms = iso(new Date(cur.getFullYear(), cur.getMonth(), 1)), me = iso(new Date(cur.getFullYear(), cur.getMonth() + 1, 0));
+  const list = events.filter(e => per === 'all' || (per === 'up' ? e.date >= today : e.date >= ms && e.date <= me));
+  if (!list.length) return toast('Aucun événement sur cette période');
+  const text = Calc.toICS(list, { alarm: al }), name = `agenda-${today}.ics`, blob = new Blob([text], { type: 'text/calendar;charset=utf-8' });
+  if (mode === 'open') {
+    const url = URL.createObjectURL(blob), w = window.open(url, '_blank');
+    if (!w) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+    dlg.close(); setTimeout(() => URL.revokeObjectURL(url), 6e4); return toast(`${list.length} événement(s) exportés`);
+  }
+  const file = new File([blob], name, { type: 'text/calendar' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); dlg.close(); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1e4); toast('Fichier .ics prêt');
+  setTimeout(() => URL.revokeObjectURL(a.href), 1e4); dlg.close(); toast('Fichier .ics prêt');
+}
+async function onTable(file) {
+  if (!file) return;
+  let rows = null;
+  try {
+    const buf = await file.arrayBuffer(), u = new Uint8Array(buf);
+    if (u[0] === 0x50 && u[1] === 0x4b) rows = await Calc.readXlsx(buf);
+    else { let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { t = new TextDecoder('windows-1252').decode(buf); } rows = Calc.parseCSV(t); }
+  } catch (e) { rows = null; }
+  const r = rows ? Calc.rowsToEvents(rows) : { events: [], skipped: 0, partial: 0, error: 'Fichier illisible (formats acceptés : .xlsx et .csv).' };
+  const key = e => `${e.date}|${e.name.toLowerCase()}|${e.start}|${e.end}`, have = new Set(events.map(key)), seen = new Set();
+  const fresh = r.events.filter(e => { const k = key(e); if (have.has(k) || seen.has(k)) return false; seen.add(k); return true; });
+  pending = { tab: fresh };
+  const dup = r.events.length - fresh.length;
+  dlg.innerHTML = `<h2>Import Excel / CSV</h2>` + (r.error ? `<p class="err">${esc(r.error)}</p><p class="mut">Attendu : une ligne d’en-têtes avec au moins Date et Événement ; facultatif : Début, Fin, Préparation, Maison, Salles, Tags, Commentaires.</p>`
+    : `<p><b>${fresh.length}</b> événement(s) à ajouter${dup ? `, ${dup} déjà présent(s)` : ''}${r.skipped ? `, ${r.skipped} ligne(s) ignorée(s) (date ou nom illisible)` : ''}.</p>${r.partial ? `<p class="warn">${r.partial} ligne(s) avec un seul horaire : importées sans horaires.</p>` : ''}
+    <table>${fresh.slice(0, 5).map(e => `<tr><td>${e.date.split('-').reverse().join('/')}</td><td style="text-align:left">${esc(e.name)}</td><td>${e.start ? e.start + '–' + e.end : '—'}</td></tr>`).join('')}</table>${fresh.length > 5 ? `<p class="mut">… et ${fresh.length - 5} autre(s).</p>` : ''}<p class="mut">Les Maisons, salles et tags inconnus sont créés dans vos listes.</p>`) +
+    `<div class="btns"><button class="ghost" data-act="close">Annuler</button>${fresh.length ? '<button data-act="dotab">Ajouter</button>' : ''}</div>`;
+  dlg.showModal();
 }
 async function onICS(file) {
   if (!file) return;
@@ -265,9 +306,21 @@ function bilan(days, ks, S, u, from, to) {
   const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
   return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
-    `<div class="stats s4">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) +
+    `<div class="stats s4">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) + cmp2Panel() +
     (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
     (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
+}
+let cmp2 = (() => { try { return JSON.parse(localStorage.getItem('cmp2') || '{}'); } catch (e) { return {}; } })();
+function cmp2Panel() {
+  const c = cmp2, di = (id, l, v) => `<label>${l}<input type="date" id="${id}" value="${v || ''}"></label>`;
+  let out = '<p class="mut">Choisissez les deux périodes, ou un raccourci.</p>';
+  if (c.a1 && c.a2 && c.b1 && c.b2 && c.a1 <= c.a2 && c.b1 <= c.b2) {
+    const evs = bilanEvents(), days = Calc.byDay(evs, opts());
+    const ag = (a, z) => { const ks = Object.keys(days).filter(k => k >= a && k <= z); return { e: evs.filter(e => e.date >= a && e.date <= z).length, s: ks.reduce((t, k) => t + days[k].span, 0), p: ks.reduce((t, k) => t + days[k].prep, 0), o: ks.reduce((t, k) => t + days[k].ot, 0) }; };
+    const A = ag(c.a1, c.a2), B = ag(c.b1, c.b2), dl = (v, h) => `<td class="${v > 0 ? 'ot' : ''}">${v === 0 ? '=' : (v > 0 ? '+' : '−') + (h ? F(Math.abs(v)) : Math.abs(v))}</td>`;
+    out = `<table><tr><th></th><th>A</th><th>B</th><th>Écart</th></tr><tr><td>Événements</td><td>${A.e}</td><td>${B.e}</td>${dl(A.e - B.e, 0)}</tr>${[['Temps event', 's'], ['Préparation', 'p'], ['Heures sup.', 'o']].map(([l, f]) => `<tr><td>${l}</td><td>${F(A[f])}</td><td>${F(B[f])}</td>${dl(A[f] - B[f], 1)}</tr>`).join('')}</table><p class="mut">A − B : un écart positif signifie plus en A.</p>`;
+  }
+  return `<div class="panel"><h3>Comparer deux périodes</h3><div class="chips"><button data-cp="m">Ce mois vs mois précédent</button><button data-cp="y">Cette année vs précédente</button></div><div class="row">${di('c-a1', 'A : du', c.a1)}${di('c-a2', 'au', c.a2)}</div><div class="row">${di('c-b1', 'B : du', c.b1)}${di('c-b2', 'au', c.b2)}</div>${out}</div>`;
 }
 function cmpPanel(from, u, a, z) {
   const days = Calc.byDay(events, opts()), y = from.getFullYear(), m = String(from.getMonth() + 1).padStart(2, '0');
@@ -281,12 +334,22 @@ function cmpPanel(from, u, a, z) {
     <div class="btns"><button class="ghost" data-act="xlsxb">Exporter en Excel</button><button class="ghost" data-act="print">PDF / Imprimer</button></div>
     <p class="mut">L’export reprend la période et le tri choisis ci-dessus (une seule Maison par exemple).</p></div>`;
 }
+const todoList = () => events.filter(e => !e.start && e.date <= iso(new Date())).sort((a, b) => a.date.localeCompare(b.date));
+function todoView() {
+  const l = todoList();
+  if (!l.length) return '<div class="panel"><h3>Tout est à jour</h3><p class="mut">Tous vos événements passés ont leurs horaires réels.</p></div>';
+  return `<div class="panel"><p>${l.length} événement(s) passé(s) sans horaires réels.</p><p class="mut">Saisissez début et fin ; une ligne laissée vide est ignorée.</p><div class="btns"><button class="ghost" data-act="tfill">Préremplir avec les derniers horaires</button></div></div>` +
+    l.map(e => `<div class="panel todo"><strong>${esc(e.name)}</strong> <span class="mut">${fr(pd(e.date), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span><div class="row"><label>Début<input type="time" data-ts="${e.id}"></label><label>Fin<input type="time" data-te="${e.id}"></label></div></div>`).join('') +
+    '<div class="btns"><button data-act="tsave">Enregistrer</button></div>';
+}
 function banner() {
   if (!events.length) return '';
   const today = iso(new Date()), todo = events.filter(e => !e.start && e.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-  const h = todo.length ? `<div class="banner"><span>${todo.length} événement(s) passé(s) sans horaires réels.</span><button data-id="${todo[0].id}">Compléter</button></div>` : '';
+  const h = todo.length ? `<div class="banner"><span>${todo.length} événement(s) passé(s) sans horaires réels.</span><button data-view="todo">Compléter</button></div>` : '';
+  const tm = iso(addDays(new Date(), 1)), nx = events.filter(e => e.date === tm).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
+  const dm = nx.length ? `<div class="banner"><span>Demain : ${nx.slice(0, 3).map(e => esc((e.start ? e.start + ' ' : '') + e.name)).join(' · ')}${nx.length > 3 ? ` +${nx.length - 3}` : ''}</span><button data-add-sel="${tm}">Voir</button></div>` : '';
   const ref = localStorage.getItem('lastExport') || localStorage.getItem('firstUse'), n = ref ? Math.floor((Date.now() - new Date(ref)) / 864e5) : 0;
-  return h + (n < 7 ? '' : `<div class="banner"><span>${localStorage.getItem('lastExport') ? `Dernier export il y a ${n} jours.` : 'Vos données n’ont jamais été exportées.'}</span><button data-act="export">Partager</button></div>`);
+  return dm + h + (n < 7 ? '' : `<div class="banner"><span>${localStorage.getItem('lastExport') ? `Dernier export il y a ${n} jours.` : 'Vos données n’ont jamais été exportées.'}</span><button data-act="export">Partager</button></div>`);
 }
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 function results() {
@@ -336,7 +399,8 @@ function applyTheme() {
 }
 document.addEventListener('change', async e => {
   const el = e.target;
-  if (el.id === 'bs') { bscope = el.value; localStorage.setItem('bscope', bscope); render(); }
+  if (/^c-[ab][12]$/.test(el.id)) { cmp2[el.id.slice(2)] = el.value; try { localStorage.setItem('cmp2', JSON.stringify(cmp2)); } catch (e) {} render(); }
+  else if (el.id === 'bs') { bscope = el.value; localStorage.setItem('bscope', bscope); render(); }
   else if (el.id === 'bg') { bgroup = el.value; bfilter = ''; render(); }
   else if (el.id === 'bt') { bfilter = el.value; render(); }
   else if (el.dataset && el.dataset.tname) { const t = byId(el.dataset.lk, el.dataset.tname), v = el.value.trim(); if (t && v) { t.name = v.slice(0, 40); await putMeta(el.dataset.lk, getList(el.dataset.lk)); } else if (t) el.value = t.name; }
@@ -399,9 +463,9 @@ const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilt
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-add-sel],[data-cp],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
-  if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; return; }
+  if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; if (!$('#vlist').hidden) $('#toast').classList.remove('show', 'act'); return; }
   if (d.view) {
     view = d.view; $('#vlist').hidden = true;
     if (view === 'jour') { const s = pd(sel); if (s.getFullYear() === cur.getFullYear() && s.getMonth() === cur.getMonth()) cur = s; }
@@ -421,6 +485,12 @@ document.addEventListener('click', async e => {
   if (d.add) return formDlg(blank(d.add));
   if (d.pause) return pauseDlg(d.pause);
   if (d.recup) return recupDlg(d.recup);
+  if (d.addSel) { sel = d.addSel; cur = pd(sel); view = 'jour'; return render(); }
+  if (d.cp) {
+    const y = cur.getFullYear(), m = cur.getMonth();
+    cmp2 = d.cp === 'm' ? { a1: iso(new Date(y, m, 1)), a2: iso(new Date(y, m + 1, 0)), b1: iso(new Date(y, m - 1, 1)), b2: iso(new Date(y, m, 0)) } : { a1: `${y}-01-01`, a2: `${y}-12-31`, b1: `${y - 1}-01-01`, b2: `${y - 1}-12-31` };
+    try { localStorage.setItem('cmp2', JSON.stringify(cmp2)); } catch (e) {} return render();
+  }
   if (d.rv !== undefined) { $('#r-min').value = d.rv; return; }
   if (d.th) { localStorage.setItem('theme', d.th); applyTheme(); return render(); }
   if (d.prep !== undefined) { $('#f-prep').value = d.prep; return calcForm(); }
@@ -452,16 +522,36 @@ document.addEventListener('click', async e => {
     case 'close': return dlg.close();
     case 'save': return saveForm();
     case 'edit': dlg.close(); return formDlg({ ...events.find(x => x.id === d.id) });
-    case 'del': { const ev = events.find(x => x.id === d.id); await del(d.id); await load(); dlg.close(); render(); lastDel = ev; return toast('Événement supprimé', 'Annuler'); }
-    case 'undo': if (lastDel) { await save(lastDel); await load(); sel = lastDel.date; lastDel = null; render(); toast('Événement rétabli'); } return;
+    case 'del': { undoSt = snap([d.id]); await del(d.id); await load(); dlg.close(); render(); return toast('Événement supprimé', 'Annuler'); }
+    case 'undo': {
+      const u = undoSt; if (!u) return; undoSt = null;
+      for (const [id, prev] of u.ev) { if (prev) await save(prev); else await del(id); }
+      recups = u.recups; dayPause = u.dayPause; await putMeta('recups', recups); await putMeta('dayPause', dayPause); await load();
+      const f = u.ev.find(x => x[1]); if (f) { sel = f[1].date; cur = pd(sel); }
+      if (dlg.open) dlg.close(); render(); return toast('Action annulée');
+    }
     case 'dup': dlg.close(); return formDlg({ ...events.find(x => x.id === d.id), id: Calc.uid() });
-    case 'savepause': dayPause[d.k] = Math.max(0, Math.min(480, +$('#p-min').value || 0)); await putMeta('dayPause', dayPause); dlg.close(); render(); return toast('Pause enregistrée');
-    case 'autopause': delete dayPause[d.k]; await putMeta('dayPause', dayPause); dlg.close(); render(); return toast('Pause automatique rétablie');
-    case 'saverecup': { const m = Math.round(+$('#r-min').value || 0); if (m < 1 || m > 1440) return toast('Durée invalide'); recups[d.k] = m; await putMeta('recups', recups); dlg.close(); render(); return toast('Récupération enregistrée'); }
-    case 'delrecup': delete recups[d.k]; await putMeta('recups', recups); dlg.close(); render(); return toast('Récupération retirée');
+    case 'savepause': undoSt = snap([]); dayPause[d.k] = Math.max(0, Math.min(480, +$('#p-min').value || 0)); await putMeta('dayPause', dayPause); dlg.close(); render(); return toast('Pause enregistrée', 'Annuler');
+    case 'autopause': undoSt = snap([]); delete dayPause[d.k]; await putMeta('dayPause', dayPause); dlg.close(); render(); return toast('Pause automatique rétablie', 'Annuler');
+    case 'saverecup': { const m = Math.round(+$('#r-min').value || 0); if (m < 1 || m > 1440) return toast('Durée invalide'); undoSt = snap([]); recups[d.k] = m; await putMeta('recups', recups); dlg.close(); render(); return toast('Récupération enregistrée', 'Annuler'); }
+    case 'delrecup': undoSt = snap([]); delete recups[d.k]; await putMeta('recups', recups); dlg.close(); render(); return toast('Récupération retirée', 'Annuler');
+    case 'tfill': { let t = {}; try { t = JSON.parse(localStorage.getItem('lastTimes') || '{}'); } catch (e) {} if (!t.start) return toast('Aucun horaire récent à reprendre');
+      document.querySelectorAll('[data-ts]').forEach(i => { if (!i.value) i.value = t.start; }); document.querySelectorAll('[data-te]').forEach(i => { if (!i.value) i.value = t.end; }); return; }
+    case 'tsave': {
+      const up = []; let bad = 0;
+      for (const e of todoList()) {
+        const s0 = document.querySelector(`[data-ts="${e.id}"]`), e0 = document.querySelector(`[data-te="${e.id}"]`); if (!s0) continue;
+        if (!s0.value && !e0.value) continue; if (!s0.value || !e0.value) { bad++; continue; }
+        up.push({ ...e, start: s0.value, end: e0.value });
+      }
+      if (bad) return toast('Renseignez début ET fin sur chaque ligne');
+      if (!up.length) return toast('Rien à enregistrer');
+      undoSt = snap(up.map(x => x.id)); await bulk(up, false); await load(); render(); return toast(`${up.length} événement(s) complété(s)`, 'Annuler');
+    }
     case 'savesettings': return saveSettings();
     case 'export': return exportJSON();
-    case 'ics': return exportICS();
+    case 'ics': return icsDlg();
+    case 'icsgo': return exportICS(d.m);
     case 'search': return searchDlg();
     case 'xlsx': return exportXLSX();
     case 'xlsxb': { const sub = bgroup !== 'total' && bfilter && bfilter !== '__none' ? (byId(bgroup, bfilter) || {}).name : ''; return exportXLSX(bilanEvents().filter(e => e.date >= bRange[0] && e.date <= bRange[1]), (sub || '').replace(/[^\w\u00C0-\u017F-]+/g, '_')); }
@@ -477,6 +567,18 @@ document.addEventListener('click', async e => {
       const k = d.lk, n = prompt(`Nom ${k === 'entities' ? 'de la maison' : k === 'rooms' ? 'de la salle' : 'du tag'}`);
       if (n && n.trim()) { const t = await addItem(k, n.trim()); if (k === 'entities') editing.entity = t.id; else editing[k] = [...new Set([...(editing[k] || []), t.id])]; }
       return renderFormTags();
+    }
+    case 'tabimport': $('#xfile').value = ''; return $('#xfile').click();
+    case 'dotab': {
+      const ids = [], evs = [];
+      for (const x of pending.tab) {
+        const entity = x.entityName ? (await addItem('entities', x.entityName)).id : '', rms = [], tgs = [];
+        for (const n of x.roomNames) rms.push((await addItem('rooms', n)).id);
+        for (const n of x.tagNames) tgs.push((await addItem('tags', n)).id);
+        evs.push({ id: Calc.uid(), name: x.name, date: x.date, start: x.start, end: x.end, prepStart: '', prepEnd: '', prep: x.prep ?? settings.prep, comment: x.comment, tags: [...new Set(tgs)], entity, rooms: [...new Set(rms)] });
+      }
+      undoSt = { ev: evs.map(e => [e.id, null]), recups: { ...recups }, dayPause: { ...dayPause } };
+      await bulk(evs, false); await load(); dlg.close(); render(); return toast(`${evs.length} événement(s) importé(s)`, 'Annuler');
     }
     case 'icsimport': $('#icsfile').value = ''; return $('#icsfile').click();
     case 'doics': await bulk(pending.sel.map(e => ({ ...e, prep: settings.prep })), false); await load(); dlg.close(); render(); return toast(`${pending.sel.length} événement(s) ajouté(s) : complétez les horaires`);
@@ -501,6 +603,7 @@ document.addEventListener('input', e => {
 });
 $('#file').addEventListener('change', e => onFile(e.target.files[0]));
 $('#icsfile').addEventListener('change', e => onICS(e.target.files[0]));
+$('#xfile').addEventListener('change', e => onTable(e.target.files[0]));
 
 (async () => {
   applyTheme(); if (!localStorage.getItem('firstUse')) localStorage.setItem('firstUse', new Date().toISOString());
