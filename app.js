@@ -212,7 +212,7 @@ function icsDlg() {
   dlg.innerHTML = `<h2>Export vers l’agenda</h2>
     <label>Période<select id="xe-per"><option value="up"${sl('up', o.per || 'up')}>À partir d’aujourd’hui</option><option value="all"${sl('all', o.per)}>Tout l’historique</option><option value="view"${sl('view', o.per)}>Mois affiché</option></select></label>
     <label>Rappel dans l’agenda<select id="xe-al"><option value=""${sl('', o.al)}>Aucun</option><option value="eve"${sl('eve', o.al)}>La veille à 18 h</option><option value="60"${sl('60', o.al)}>1 h avant</option><option value="30"${sl('30', o.al)}>30 min avant</option><option value="15"${sl('15', o.al)}>15 min avant</option></select></label>
-    <p class="mut">iPhone : « Ouvrir dans l’agenda » propose directement « Ajouter tout ». Sinon, « Enregistrer / partager », puis ouvrez le fichier .ics depuis Fichiers et touchez « Ajouter tout ».</p>
+    <p class="mut"><b>iPhone</b> : touchez « Ouvrir dans l’agenda », puis « Ajouter tout » en bas de l’écran. Si rien ne s’affiche : « Enregistrer / partager » → choisissez <b>Mail</b> ou <b>Messages</b> et envoyez-vous le fichier ; touchez ensuite la pièce jointe .ics reçue → « Ajouter tout ». Évitez « Enregistrer dans Fichiers » : iOS n’y propose pas l’import.</p>
     <div class="btns"><button class="ghost" data-act="close">Annuler</button><button class="ghost" data-act="icsgo" data-m="share">Enregistrer / partager</button><button data-act="icsgo" data-m="open">Ouvrir dans l’agenda</button></div>`;
   dlg.showModal();
 }
@@ -223,9 +223,12 @@ async function exportICS(mode) {
   if (!list.length) return toast('Aucun événement sur cette période');
   const text = Calc.toICS(list, { alarm: al }), name = `agenda-${today}.ics`, blob = new Blob([text], { type: 'text/calendar;charset=utf-8' });
   if (mode === 'open') {
-    const url = URL.createObjectURL(blob), w = window.open(url, '_blank');
-    if (!w) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
-    dlg.close(); setTimeout(() => URL.revokeObjectURL(url), 6e4); return toast(`${list.length} événement(s) exportés`);
+    // iPhone : Safari propose « Ajouter tout » pour une adresse data:text/calendar ; ailleurs, un lien blob suffit
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const url = ios && text.length < 1.5e6 ? 'data:text/calendar;charset=utf-8,' + encodeURIComponent(text) : URL.createObjectURL(blob);
+    let w = null; try { w = window.open(url, '_blank'); } catch (e) {}
+    if (!w) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; if (!ios) a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+    dlg.close(); setTimeout(() => { if (url.startsWith('blob:')) URL.revokeObjectURL(url); }, 6e4); return toast(`${list.length} événement(s) exportés`);
   }
   const file = new File([blob], name, { type: 'text/calendar' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); dlg.close(); return; } catch (e) { if (e.name === 'AbortError') return; } }
