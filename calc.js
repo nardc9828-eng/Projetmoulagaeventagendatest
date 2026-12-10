@@ -107,9 +107,10 @@
     for (const [k, v] of Object.entries(src.dayPause || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(+v) && v >= 0 && v <= 480) dayPause[k] = +v;
     const settings = st && st.normal > 0 && st.normal <= 16 && st.pause >= 0 && st.to > st.from ? { normal: +st.normal, pause: +st.pause, from: +st.from, to: +st.to, week: st.week > 0 && st.week <= 80 ? +st.week : 35, prep: st.prep >= 0 && st.prep <= 600 ? +st.prep : 0, otMax: st.otMax > 0 && st.otMax <= 2000 ? +st.otMax : 220, calcMode: st.calcMode === 'event' ? 'event' : 'presence' } : null;
     const cleanList = a => { const out = []; for (const t of Array.isArray(a) ? a : []) if (t && t.id && t.name) out.push({ id: String(t.id), name: String(t.name).slice(0, 40), c: /^#[0-9a-fA-F]{6}$/.test(t.c) ? t.c : '#7c3aed' }); return out; };
+    const recups = {}; for (const [k, v] of Object.entries(src.recups || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(+v) && v > 0 && v <= 1440) recups[k] = Math.round(+v);
     const ids = a => (Array.isArray(a) ? a.map(String) : []);
     const templates = (Array.isArray(src.templates) ? src.templates : []).filter(t => t && t.id && t.name).map(t => ({ id: String(t.id), name: String(t.name).slice(0, 60), start: RE.test(t.start || '') ? t.start : '', end: RE.test(t.end || '') ? t.end : '', prep: Math.max(0, Math.min(1440, Math.round(+t.prep || 0))), entity: String(t.entity || ''), rooms: ids(t.rooms), tags: ids(t.tags) }));
-    return { ok: errors.length === 0, errors, warnings, events, dayPause, settings, tags: cleanList(src.tags), entities: cleanList(src.entities), rooms: cleanList(src.rooms), templates };
+    return { ok: errors.length === 0, errors, warnings, events, dayPause, recups, settings, tags: cleanList(src.tags), entities: cleanList(src.entities), rooms: cleanList(src.rooms), templates };
   }
   // Répartition par tag : un événement avec plusieurs tags compte dans chacun
   const TAGCOL = ['#7c3aed', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];
@@ -182,6 +183,14 @@
     }
     return out;
   }
-  const api = { rests, groupStats, tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
+  // Prévision de fin d'année : rythme des heures sup. depuis le 1er janvier, prolongé jusqu'au 31 décembre
+  function forecast(otMin, year, now = new Date()) {
+    if (+year !== now.getFullYear() || !(otMin > 0)) return null;
+    const el = Math.floor((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.UTC(now.getFullYear(), 0, 1)) / 864e5) + 1;
+    if (el < 30) return null;
+    const n = (now.getFullYear() % 4 === 0 && now.getFullYear() % 100 !== 0) || now.getFullYear() % 400 === 0 ? 366 : 365;
+    return Math.round(otMin / el * n);
+  }
+  const api = { forecast, rests, groupStats, tagStats, TAGCOL, toICS, parseICS, NORMAL, tm, iv, union, durations, byDay, sum, monthly, fmt, uid, validate };
   if (typeof module !== 'undefined') module.exports = api; else g.Calc = api;
 })(this);

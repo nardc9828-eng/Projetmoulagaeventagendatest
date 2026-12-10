@@ -18,7 +18,7 @@ let bscope = localStorage.getItem('bscope') || 'mois';
 const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
 const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0, otMax: 220 };
-let settings = { ...DEF }, dayPause = {}, lastDel = null;
+let settings = { ...DEF }, dayPause = {}, recups = {}, lastDel = null;
 let templates = [], bRange = ['', ''], restCache = null, tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
 let db, events = [], view = 'mois', cur = new Date(), sel = iso(new Date()), q = '', editing = null, pending = null;
 
@@ -34,7 +34,7 @@ const tx = (mode, fn, st = 'events') => new Promise((ok, ko) => {
 });
 const load = async () => {
   restCache = null; events = await tx('readonly', s => s.getAll());
-  for (const m of await tx('readonly', s => s.getAll(), 'meta')) { if (m.key === 'settings') settings = { ...DEF, ...m.value }; if (m.key === 'dayPause') dayPause = m.value || {}; if (m.key === 'tags') tags = m.value || []; if (m.key === 'entities') entities = m.value || []; if (m.key === 'rooms') rooms = m.value || []; if (m.key === 'templates') templates = m.value || []; }
+  for (const m of await tx('readonly', s => s.getAll(), 'meta')) { if (m.key === 'settings') settings = { ...DEF, ...m.value }; if (m.key === 'dayPause') dayPause = m.value || {}; if (m.key === 'tags') tags = m.value || []; if (m.key === 'entities') entities = m.value || []; if (m.key === 'rooms') rooms = m.value || []; if (m.key === 'templates') templates = m.value || []; if (m.key === 'recups') recups = m.value || {}; }
 };
 const putMeta = (key, value) => tx('readwrite', s => s.put({ key, value }), 'meta');
 const save = ev => tx('readwrite', s => s.put(ev));
@@ -63,8 +63,8 @@ function dayBlock(days, k) {
   const x = days[k];
   return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.span)}</b>` : ''}</h3>` +
     (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span>${metaChips(e)}</div>`).join('') +
-      `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
-    (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
+      `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${recups[k] ? `<span>Récup ${F(recups[k])}</span>` : ''}${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
+    (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-recup="${k}">Récup${recups[k] ? ' ✎' : ''}</button> <button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
 function dataView() {
   const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 7 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
@@ -160,7 +160,9 @@ async function saveForm() {
     if (list.some(x => !x.start !== !x.end)) return toast('Renseignez début ET fin pour chaque jour');
   }
   try { for (const x of list) await save(x); await load(); localStorage.setItem('lastTimes', JSON.stringify({ start: list[0].start, end: list[0].end })); } catch (e) { return toast('Échec de l’enregistrement'); }
-  ev.date = list[0].date; sel = ev.date; cur = pd(ev.date); dlg.close(); render(); toast(list.length > 1 ? `${list.length} jours enregistrés` : 'Enregistré');
+  const clash = []; for (const x of list) { const a = Calc.iv(x.start, x.end); if (!a || !(x.rooms || []).length) continue;
+    for (const o of events) { if (o.date !== x.date || o.id === x.id || o.id === ev.id && list.length === 1) continue; const b = Calc.iv(o.start, o.end), sh = (o.rooms || []).filter(r => x.rooms.includes(r)); if (b && sh.length && a[0] < b[1] && b[0] < a[1]) clash.push(`${(byId('rooms', sh[0]) || {}).name} (${o.name})`); } }
+  ev.date = list[0].date; sel = ev.date; cur = pd(ev.date); dlg.close(); render(); toast((list.length > 1 ? `${list.length} jours enregistrés` : 'Enregistré') + (clash.length ? ` · ⚠ salle déjà prise : ${[...new Set(clash)].join(', ')}` : ''));
 }
 function detail(id) {
   const e = events.find(x => x.id === id); if (!e) return;
@@ -175,7 +177,7 @@ function detail(id) {
 
 /* ---------- Export / import ---------- */
 async function exportJSON() {
-  const data = { app: 'agenda-evenements', version: 2, exportedAt: new Date().toISOString(), events, dayPause, settings, tags, entities, rooms, templates };
+  const data = { app: 'agenda-evenements', version: 2, exportedAt: new Date().toISOString(), events, dayPause, recups, settings, tags, entities, rooms, templates };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name = `agenda-${iso(new Date())}.json`;
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -305,6 +307,14 @@ function gauge(total) {
   const goal = settings.week * 60, p = Math.min(100, Math.round(total / goal * 100)), diff = total - goal;
   return `<div class="gauge${diff > 0 ? ' over' : ''}"><div class="gl"><span><b>${F(total, 1)}</b> sur ${F(goal, 1)}</span><span class="mut">${p} %</span></div><div class="gb"><i style="width:${p}%"></i></div><small class="mut">${diff > 0 ? `+${F(diff)} au-dessus de l’objectif` : diff < 0 ? `Il reste ${F(-diff)}` : 'Objectif atteint'}</small></div>`;
 }
+function recupDlg(k) {
+  const v = recups[k] || settings.normal * 60;
+  dlg.innerHTML = `<h2>Récupération</h2><p class="mut">${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}<br>Heures sup. récupérées ce jour-là : elles se déduisent de votre solde.</p>
+    <div class="chips"><button data-rv="${settings.normal * 60}">Journée (${F(settings.normal * 60)})</button><button data-rv="${Math.round(settings.normal * 30)}">Demi-journée (${F(Math.round(settings.normal * 30))})</button></div>
+    <label>Durée récupérée (minutes)<input type="number" id="r-min" min="5" max="1440" step="5" value="${v}"></label>
+    <div class="btns"><button class="ghost" data-act="close">Annuler</button>${recups[k] ? `<button class="ghost" data-act="delrecup" data-k="${k}">Retirer</button>` : ''}<button data-act="saverecup" data-k="${k}">Enregistrer</button></div>`;
+  dlg.showModal();
+}
 function pauseDlg(k) {
   const x = Calc.byDay(events, opts())[k]; if (!x) return;
   dlg.innerHTML = `<h2>Pause déjeuner</h2><p class="mut">${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}<br>${x.manual ? 'Valeur saisie à la main.' : 'Calcul automatique : ' + F(x.pause)}</p>
@@ -376,7 +386,12 @@ const listEditor = k => `<div>${getList(k).map(t => `<div class="trow"><button c
 const listsPanels = () => ['entities', 'rooms', 'tags'].map(k => `<div class="panel"><h3>${LABELS[k][0]}</h3>${listEditor(k)}</div>`).join('') + '<p class="mut" style="margin:-4px 4px 10px">Touchez le rond pour changer la couleur. Renommer met à jour tous les événements ; supprimer retire l’élément des événements.</p>';
 function gaugeOT(days, y) {
   const ot = Object.keys(days).filter(k => k.startsWith(y + '-')).reduce((s, k) => s + days[k].ot, 0), max = settings.otMax * 60, p = Math.min(100, Math.round(ot / max * 100)), left = max - ot;
-  return `<div class="gauge${ot > max ? ' over' : p >= 80 ? ' warn' : ''}"><div class="gl"><span>Heures sup. ${y} : <b>${F(ot, 1)}</b> sur ${F(max, 1)}</span><span class="mut">${p} %</span></div><div class="gb"><i style="width:${p}%"></i></div><small class="mut">${left >= 0 ? `Il reste ${F(left)} avant le plafond annuel` : `Plafond dépassé de ${F(-left)}`}</small></div>`;
+  return `<div class="gauge${ot > max ? ' over' : p >= 80 ? ' warn' : ''}"><div class="gl"><span>Heures sup. ${y} : <b>${F(ot, 1)}</b> sur ${F(max, 1)}</span><span class="mut">${p} %</span></div><div class="gb"><i style="width:${p}%"></i></div><small class="mut">${left >= 0 ? `Il reste ${F(left)} avant le plafond annuel` : `Plafond dépassé de ${F(-left)}`}</small>${otExtra(ot, y, max)}</div>`;
+}
+function otExtra(ot, y, max) {
+  const rc = Object.entries(recups).filter(([k]) => k.startsWith(y + '-')).reduce((s, [, v]) => s + v, 0), fc = Calc.forecast(ot, y);
+  return (rc ? `<br><small class="mut">Récupéré : ${F(rc)} · <b>Solde d’heures sup. : ${F(ot - rc)}</b></small>` : '') +
+    (fc ? `<br><small class="${fc > max ? 'warn' : 'mut'}">Prévision fin ${y} : ≈ ${F(fc, 1)}${fc > max ? ' (au-dessus du plafond)' : ''}</small>` : '');
 }
 function normBG() { if (bgroup !== 'total' && !getList(bgroup).length) { bgroup = 'total'; bfilter = ''; } else if (false) { const f = ['tags', 'entities', 'rooms'].find(k => getList(k).length); if (f && f !== bgroup) { bgroup = f; bfilter = ''; } } }
 const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilter === '__none' ? events.filter(e => !gids(bgroup, e).length) : events.filter(e => gids(bgroup, e).includes(bfilter)));
@@ -384,7 +399,7 @@ const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilt
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dd],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
   if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; return; }
   if (d.view) {
@@ -405,6 +420,8 @@ document.addEventListener('click', async e => {
   if (d.ym) { const [yy, mm] = d.ym.split('-'); cur = new Date(+yy, +mm - 1, 1); view = 'mois'; return render(); }
   if (d.add) return formDlg(blank(d.add));
   if (d.pause) return pauseDlg(d.pause);
+  if (d.recup) return recupDlg(d.recup);
+  if (d.rv !== undefined) { $('#r-min').value = d.rv; return; }
   if (d.th) { localStorage.setItem('theme', d.th); applyTheme(); return render(); }
   if (d.prep !== undefined) { $('#f-prep').value = d.prep; return calcForm(); }
   if (d.tf) { if (tagFilter.has(d.tf)) tagFilter.delete(d.tf); else tagFilter.add(d.tf); return render(); }
@@ -440,6 +457,8 @@ document.addEventListener('click', async e => {
     case 'dup': dlg.close(); return formDlg({ ...events.find(x => x.id === d.id), id: Calc.uid() });
     case 'savepause': dayPause[d.k] = Math.max(0, Math.min(480, +$('#p-min').value || 0)); await putMeta('dayPause', dayPause); dlg.close(); render(); return toast('Pause enregistrée');
     case 'autopause': delete dayPause[d.k]; await putMeta('dayPause', dayPause); dlg.close(); render(); return toast('Pause automatique rétablie');
+    case 'saverecup': { const m = Math.round(+$('#r-min').value || 0); if (m < 1 || m > 1440) return toast('Durée invalide'); recups[d.k] = m; await putMeta('recups', recups); dlg.close(); render(); return toast('Récupération enregistrée'); }
+    case 'delrecup': delete recups[d.k]; await putMeta('recups', recups); dlg.close(); render(); return toast('Récupération retirée');
     case 'savesettings': return saveSettings();
     case 'export': return exportJSON();
     case 'ics': return exportICS();
@@ -466,6 +485,7 @@ document.addEventListener('click', async e => {
       if (d.act === 'replace' && !confirm('Remplacer TOUTES les données actuelles par celles du fichier ?')) return;
       await bulk(pending.events, d.act === 'replace');
       dayPause = d.act === 'replace' ? { ...pending.dayPause } : { ...dayPause, ...pending.dayPause }; await putMeta('dayPause', dayPause);
+      recups = d.act === 'replace' ? { ...(pending.recups || {}) } : { ...recups, ...(pending.recups || {}) }; await putMeta('recups', recups);
       templates = d.act === 'replace' ? [...(pending.templates || [])] : [...templates, ...(pending.templates || []).filter(t => !templates.some(x => x.id === t.id))]; await putMeta('templates', templates);
       for (const k of ['tags', 'entities', 'rooms']) { setList(k, d.act === 'replace' ? [...(pending[k] || [])] : mergeTags(getList(k), pending[k] || [])); await putMeta(k, getList(k)); }
       if (d.act === 'replace' && pending.settings) { settings = { ...DEF, ...pending.settings }; await putMeta('settings', settings); } await load(); dlg.close(); render(); return toast(`${pending.events.length} événement(s) importé(s)`);
@@ -486,6 +506,7 @@ $('#icsfile').addEventListener('change', e => onICS(e.target.files[0]));
   applyTheme(); if (!localStorage.getItem('firstUse')) localStorage.setItem('firstUse', new Date().toISOString());
   try { db = await open(); await load(); } catch (e) { $('#main').innerHTML = '<p class="warn">Stockage local indisponible. Évitez la navigation privée.</p>'; return; }
   render();
+  if (/[?&]new=1/.test(location.search)) { history.replaceState(null, '', location.pathname); formDlg(blank()); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) {
     const had = !!navigator.serviceWorker.controller;
