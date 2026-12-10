@@ -100,3 +100,47 @@ button.tg.sel.on{background:var(--tc);border-color:var(--tc);color:#fff;opacity:
 .chips button[data-cp]{white-space:nowrap}
 
 #toast.act{bottom:calc(150px + env(safe-area-inset-bottom))}
+
+/* ===== Refonte v22 : look « Calendrier iPhone » + dégradé Vice (GTA) ===== */
+:root{--gta:linear-gradient(135deg,#ff9a3c 0%,#ff4f81 42%,#7b2ff7 100%);--today:#ff3b30}
+[data-theme=violet],:root:not([data-theme]){--bg:#f2f2f7;--card:#ffffff;--line:#e3e3e8;--mut:#8e8e93;--tx:#1c1c1e;--sub:#f2f2f7;--r:14px}
+[data-theme=vice]{--ink:#ff4f81;--ink2:#ffffff;--acc:#ff9a3c;--link:#ff7aa8;--bg:#12041f;--card:#1e0a30;--line:#37194f;--mut:#b49bc9;--tx:#fff3fa;--sub:#2a1241;--ot:#ffb347;--otbg:#3a2210;--otline:#7a4a1c;--ok:#ff9a3c;--grad:linear-gradient(135deg,#ff9a3c 0%,#ff4f81 45%,#7b2ff7 100%);color-scheme:dark;--today:#ff4f81}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+#top{background:color-mix(in srgb,var(--bg) 78%,transparent);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);color:var(--tx);border-bottom:.5px solid var(--line);padding-bottom:4px}
+#top h1{font-size:clamp(1.05rem,5.8vw,1.75rem);font-weight:800;letter-spacing:-.025em;text-align:left;color:var(--tx);padding-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#top button{color:var(--link);font-size:1.7rem}#top button[data-act=search]{font-size:1.15rem}
+.cal{gap:0;margin:0 -2px 14px}
+.cal i{font-size:.66rem;font-weight:700;letter-spacing:.05em;padding:4px 0 6px;color:var(--mut)}
+.cal button{min-height:60px;background:none;border:0;border-top:.5px solid var(--line);border-radius:0;padding:5px 0 3px;gap:1px}
+.cal button span{display:grid;place-items:center;width:32px;height:32px;line-height:1;border-radius:50%;font-size:1.1rem;font-weight:500}
+.cal .today span{background:none;color:var(--today);font-weight:800;width:32px;line-height:1}
+.cal .sel span{background:var(--tx);color:var(--bg)}.cal .today.sel span{background:var(--today);color:#fff}
+.cal .sel{outline:0}.cal .out{opacity:.35}
+.dots{display:flex;gap:3px;height:6px;margin-top:1px}.dots u{width:6px;height:6px;border-radius:50%;display:block}
+.cal em{background:none;color:var(--ot);font-size:.62rem;font-weight:800;padding:0;border-radius:0}
+.day,.panel,.gauge,.mm{border:.5px solid var(--line);border-radius:var(--r)}
+.day h3{font-size:1.08rem;font-weight:800}
+.ev{display:flex;gap:10px;align-items:stretch;padding:10px 0;margin:0;border:0;border-bottom:.5px solid var(--line);border-radius:0;background:none}
+.ev .et{flex:none;width:46px;text-align:right;font-variant-numeric:tabular-nums;line-height:1.25}.ev .et b{display:block;font-size:.92rem}.ev .et span{font-size:.8rem;color:var(--mut)}
+.ev .eb{flex:none;width:4px;border-radius:2px;background:var(--ec,var(--acc))}
+.ev .ex{flex:1;min-width:0}.ev .ex strong{font-size:1rem}.ev .ex>span{display:block}
+.tl{position:relative;margin:10px 0 8px}
+.th{position:absolute;left:0;right:0;border-top:.5px solid var(--line);height:0}
+.th span{position:absolute;top:-8px;left:0;width:42px;font-size:.7rem;color:var(--mut);background:var(--card);padding-right:4px;text-align:right;font-variant-numeric:tabular-nums}
+.tb{position:absolute;border-left:4px solid var(--ec);background:color-mix(in srgb,var(--ec) 22%,var(--card));border-radius:7px;padding:3px 7px;overflow:hidden;cursor:pointer}
+.tb strong{display:block;font-size:.8rem;line-height:1.2}.tb span{color:var(--mut);font-size:.72rem}
+.now{position:absolute;left:44px;right:0;height:0;border-top:1.5px solid var(--today);z-index:2}.now::before{content:"";position:absolute;left:-5px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--today)}
+.allday{margin:2px 0 6px}
+.stats:not(.s4) .st{border:0;background:var(--card);border-radius:var(--r)}.stats:not(.s4) .st.ot{background:var(--otbg)}
+.stats.s4{background:var(--grad,var(--gta));border-radius:22px;padding:18px 6px;gap:0;box-shadow:0 10px 28px color-mix(in srgb,#ff4f81 32%,transparent)}
+.stats.s4 .st,.stats.s4 .st.ot{background:none;border:0;color:#fff;padding:0 2px}
+.stats.s4 .st b,.stats.s4 .st.ot b{font-size:1.35rem;font-weight:800;color:#fff;text-shadow:0 1px 8px #0003}.stats.s4 .st span{color:#ffffffe0;font-size:.7rem;font-weight:600}
+.gb i{background:var(--grad,var(--gta))}.gauge.warn .gb i{background:var(--ot)}.gauge.over .gb i{background:var(--today)}
+#fab{background:var(--grad,var(--gta));border:0;color:#fff;box-shadow:0 10px 24px color-mix(in srgb,#ff4f81 45%,transparent)}
+.vfab{background:color-mix(in srgb,var(--card) 82%,transparent);-webkit-backdrop-filter:saturate(180%) blur(18px);backdrop-filter:saturate(180%) blur(18px);color:var(--link);border:.5px solid var(--line);box-shadow:0 8px 22px #0003}
+#vlist{border:.5px solid var(--line);border-radius:18px;background:color-mix(in srgb,var(--card) 92%,transparent);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+.btns button,.banner button{background:var(--grad,var(--gta));color:#fff}.btns .ghost{background:none;color:var(--link)}.btns .danger{background:#b91c1c;color:#fff}
+dialog{border-radius:22px}
+
+.stats:not(.s4){grid-template-columns:repeat(3,1fr)}
+#top h1{flex:1}

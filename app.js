@@ -11,8 +11,8 @@ const F = Calc.fmt;
 const snap = ids => ({ ev: ids.map(id => [id, events.find(e => e.id === id) || null]), recups: { ...recups }, dayPause: { ...dayPause } });
 const restOf = k => (restCache = restCache || Object.fromEntries(Calc.rests(events).map(r => [r.date, r])))[k];
 const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from: settings.from * 60, to: settings.to * 60, dayPause });
-const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', auto: 'Auto' };
-const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], auto: ['#f0eee9', '#13224f'] };
+const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', vice: 'Vice (GTA)', auto: 'Auto' };
+const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], vice: ['#ff4f81', '#7b2ff7'], auto: ['#f0eee9', '#13224f'] };
 const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
 const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', todo: 'À compléter', data: 'Données' };
 let bscope = localStorage.getItem('bscope') || 'mois';
@@ -49,21 +49,38 @@ function toast(t, undo) {
 
 /* ---------- Rendu ---------- */
 const times = e => (e.start ? `${e.start} → ${e.end}` : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (Calc.durations(e).prep ? ` · prépa ${F(Calc.durations(e).prep)}` : '');
+const evColor = e => (typeof byId === 'function' && e.entity && (byId('entities', e.entity) || {}).c) || 'var(--acc)';
+const evSub = e => { const r = e.start && Calc.iv(e.start, e.end), p = Calc.durations(e).prep; return (r ? F(r[1] - r[0]) : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (p ? ` · prépa ${F(p)}` : ''); };
+const evRow = e => `<div class="ev" data-id="${e.id}" style="--ec:${evColor(e)}"><div class="et">${e.start ? `<b>${e.start}</b><span>${e.end}</span>` : '<b>—</b>'}</div><i class="eb"></i><div class="ex"><strong>${esc(e.name)}</strong><span>${evSub(e)}</span>${metaChips(e)}</div></div>`;
+function dayTL(k, list) {
+  const timed = list.filter(e => Calc.iv(e.start, e.end)), allday = list.filter(e => !Calc.iv(e.start, e.end)), H = 52;
+  let lo = 8, hi = 19;
+  const items = timed.map(e => { const r = Calc.iv(e.start, e.end); lo = Math.min(lo, Math.floor(r[0] / 60)); hi = Math.max(hi, Math.min(24, Math.ceil(r[1] / 60))); return { e, s: r[0], t: Math.min(r[1], 1440) }; }).sort((a, b) => a.s - b.s || a.t - b.t);
+  const out = []; let cl = [], cEnd = 0, ce = [];
+  const flush = () => { const n = ce.length || 1; cl.forEach(i => { i.n = n; }); out.push(...cl); cl = []; ce = []; cEnd = 0; };
+  for (const it of items) { if (cl.length && it.s >= cEnd) flush(); let c = ce.findIndex(x => x <= it.s); if (c < 0) { c = ce.length; ce.push(0); } ce[c] = it.t; it.c = c; cl.push(it); cEnd = Math.max(cEnd, it.t); }
+  flush();
+  const y = m => (m / 60 - lo) * H, now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
+  let g = ''; for (let h = lo; h <= hi; h++) g += `<div class="th" style="top:${(h - lo) * H}px"><span>${String(h % 24).padStart(2, '0')}:00</span></div>`;
+  g += out.map(i => `<div class="tb" data-id="${i.e.id}" style="top:${y(i.s)}px;height:${Math.max(22, (i.t - i.s) / 60 * H - 2)}px;left:calc(48px + (100% - 52px) * ${i.c} / ${i.n});width:calc((100% - 52px) / ${i.n} - 3px);--ec:${evColor(i.e)}"><strong>${esc(i.e.name)}</strong><span>${i.e.start}–${i.e.end}</span></div>`).join('');
+  if (k === iso(now) && nm >= lo * 60 && nm <= hi * 60) g += `<div class="now" style="top:${y(nm)}px"></div>`;
+  return (allday.length ? `<div class="allday">${allday.map(evRow).join('')}</div>` : '') + (timed.length ? `<div class="tl" style="height:${(hi - lo) * H}px">${g}</div>` : '');
+}
 const stats = (n, S) => `<div class="stats">${[[n, 'Événements'], [F(S.span, 1), 'Temps event']].map(([v, l]) => `<div class="st"><b>${v}</b><span>${l}</span></div>`).join('')}<div class="st ot"><b>${F(S.ot, 1)}</b><span>Heures sup.</span></div></div>`;
 
 function cal(days, first) {
   const m = first.getMonth(), t = iso(new Date()), last = new Date(first.getFullYear(), m + 1, 0);
-  let h = '<div class="cal">' + ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<i>${x}</i>`).join('');
+  let h = '<div class="cal">' + ['LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM', 'DIM'].map(x => `<i>${x}</i>`).join('');
   for (let d = monday(first); d <= last || (d.getDay() + 6) % 7 !== 0; d = addDays(d, 1)) {
-    const k = iso(d), x = days[k];
-    h += `<button data-sel="${k}" class="${d.getMonth() !== m ? 'out ' : ''}${k === t ? 'today ' : ''}${k === sel ? 'sel' : ''}"><span>${d.getDate()}</span>${x ? `<small>${x.span ? F(x.span, 1) : '…'}</small>${x.ot ? `<em>+${F(x.ot, 1)}</em>` : ''}` : ''}</button>`;
+    const k = iso(d), x = days[k], evs = x ? events.filter(e => e.date === k) : [];
+    h += `<button data-sel="${k}" class="${d.getMonth() !== m ? 'out ' : ''}${k === t ? 'today ' : ''}${k === sel ? 'sel' : ''}"><span>${d.getDate()}</span><div class="dots">${evs.slice(0, 3).map(e => `<u style="background:${evColor(e)}"></u>`).join('')}</div>${x && x.ot ? `<em>+${F(x.ot, 1)}</em>` : ''}</button>`;
   }
   return h + '</div>';
 }
-function dayBlock(days, k) {
-  const x = days[k];
+function dayBlock(days, k, tl) {
+  const x = days[k], list = events.filter(e => e.date === k).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
   return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.span)}</b>` : ''}</h3>` +
-    (x ? x.events.map(e => `<div class="ev" data-id="${e.id}"><strong>${esc(e.name)}</strong><span>${times(e)}</span>${metaChips(e)}</div>`).join('') +
+    (x ? (tl ? dayTL(k, list) : list.map(evRow).join('')) +
       `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${recups[k] ? `<span>Récup ${F(recups[k])}</span>` : ''}${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
     (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-recup="${k}">Récup${recups[k] ? ' ✎' : ''}</button> <button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
@@ -100,13 +117,13 @@ function render() {
   let b = '';
   if (view !== 'data' && view !== 'todo') {
     const [from, to, label] = range(u), a = iso(from), z = iso(to);
-    $('#top').innerHTML = `<button data-nav="-1" aria-label="Précédent">‹</button><h1>${label}</h1><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
+    $('#top').innerHTML = `<h1>${label}</h1><button data-nav="-1" aria-label="Précédent">‹</button><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
     if (view === 'bilan') b = bilan(days, ks, PS, u, from, to);
     else {
       if (view === 'jour') sel = a;
       b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.span) : '') +
-        (view === 'jour' ? dayBlock(days, a) : view === 'mois' ? cal(days, from) + dayBlock(days, sel) : view === 'annee' ? year(days, from) : Array.from({ length: 7 }, (_, i) => dayBlock(days, iso(addDays(from, i)))).join(''));
+        (view === 'jour' ? dayBlock(days, a, true) : view === 'mois' ? cal(days, from) + dayBlock(days, sel) : view === 'annee' ? year(days, from) : Array.from({ length: 7 }, (_, i) => dayBlock(days, iso(addDays(from, i)))).join(''));
     }
   } else { $('#top').innerHTML = `<h1>${VIEWS[view]}</h1><button data-act="search" aria-label="Rechercher">🔍</button>`; b = view === 'todo' ? todoView() : dataView(); }
   $('#main').innerHTML = (view === 'todo' ? '' : banner()) + b;
@@ -315,9 +332,9 @@ function bilan(days, ks, S, u, from, to) {
   const gsel = any ? `<label style="margin:10px 0 0">Regrouper par<select id="bg"><option value="total">Total</option>${['tags', 'entities', 'rooms'].filter(k => getList(k).length).map(k => `<option value="${k}"${k === bgroup ? ' selected' : ''}>${LABELS[k][3]}</option>`).join('')}</select></label>${grp ? `
     <label style="margin:10px 0 0">Trier par ${LABELS[bgroup][2]}<select id="bt"><option value="">Tous</option>${L.map(t => `<option value="${t.id}"${bfilter === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__none"${bfilter === '__none' ? ' selected' : ''}>${LABELS[bgroup][1]}</option></select></label>` : ''}` : '';
   const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
-  return `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
+  return `<div class="stats s4">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
-    `<div class="stats s4">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + cmpPanel(from, u, a, z) + cmp2Panel() +
+    cmpPanel(from, u, a, z) + cmp2Panel() +
     (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
     (rows ? `<div class="panel"><table><tr><th>${u === 'annee' ? 'Mois' : 'Jour'}</th><th>Event</th><th>Prépa</th><th>Sup.</th></tr>${rows}</table></div>` : '<p class="mut">Aucun événement sur cette période.</p>');
 }
@@ -406,7 +423,7 @@ function applyTheme() {
   if (!THEMES[t]) t = 'violet';
   if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'aurore' : 'cloud';
   document.documentElement.dataset.theme = t;
-  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
 }
 document.addEventListener('change', async e => {
   const el = e.target;
