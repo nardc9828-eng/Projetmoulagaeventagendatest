@@ -20,7 +20,7 @@ const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
 const DEF = { normal: 7, pause: 60, from: 12, to: 14, week: 35, prep: 0, otMax: 220 };
 let settings = { ...DEF }, dayPause = {}, recups = {}, undoSt = null;
-let templates = [], bRange = ['', ''], restCache = null, tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
+let animKind = '', dtab = localStorage.getItem('dtab') || 'backup', templates = [], bRange = ['', ''], restCache = null, tags = [], entities = [], rooms = [], tagFilter = new Set(), bfilter = '', bgroup = 'total';
 let db, events = [], view = 'mois', cur = new Date(), sel = iso(new Date()), q = '', editing = null, pending = null;
 
 /* ---------- Stockage local (IndexedDB) ---------- */
@@ -42,15 +42,23 @@ const save = ev => tx('readwrite', s => s.put(ev));
 const del = id => tx('readwrite', s => s.delete(id));
 const bulk = (list, replace) => tx('readwrite', s => { if (replace) s.clear(); list.forEach(e => s.put(e)); });
 
+let hxEl = null;
+function haptic() {
+  try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {}
+  try { // iPhone (Safari 17.4+) : la bascule d'un commutateur déclenche un léger retour haptique
+    if (!hxEl) { hxEl = document.createElement('label'); hxEl.setAttribute('aria-hidden', 'true'); hxEl.style.cssText = 'position:fixed;left:-99px;top:0;opacity:0;pointer-events:none'; hxEl.innerHTML = '<input type="checkbox" switch tabindex="-1">'; document.body.appendChild(hxEl); }
+    hxEl.click();
+  } catch (e) {}
+}
 function toast(t, undo) {
   const e = $('#toast'); e.innerHTML = esc(t) + (undo ? ` <button data-act="undo">${undo}</button>` : ''); e.classList.toggle('act', !!undo); e.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), undo ? 7000 : 2600);
 }
 
 /* ---------- Rendu ---------- */
-const times = e => (e.start ? `${e.start} → ${e.end}` : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (Calc.durations(e).prep ? ` · prépa ${F(Calc.durations(e).prep)}` : '');
+const times = e => (e.start ? `${e.start} → ${e.end}` : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (Calc.durations(e).prep ? ` · prépa ${F(Calc.durations(e).prep)}` : '') + (Calc.durations(e).travel ? ` · trajet ${F(Calc.durations(e).travel)}` : '');
 const evColor = e => (typeof byId === 'function' && e.entity && (byId('entities', e.entity) || {}).c) || 'var(--acc)';
-const evSub = e => { const r = e.start && Calc.iv(e.start, e.end), p = Calc.durations(e).prep; return (r ? F(r[1] - r[0]) : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (p ? ` · prépa ${F(p)}` : ''); };
+const evSub = e => { const r = e.start && Calc.iv(e.start, e.end), D = Calc.durations(e); return (r ? F(r[1] - r[0]) : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (D.prep ? ` · prépa ${F(D.prep)}` : '') + (D.travel ? ` · trajet ${F(D.travel)}` : ''); };
 const evRow = e => `<div class="ev" data-id="${e.id}" style="--ec:${evColor(e)}"><div class="et">${e.start ? `<b>${e.start}</b><span>${e.end}</span>` : '<b>—</b>'}</div><i class="eb"></i><div class="ex"><strong>${esc(e.name)}</strong><span>${evSub(e)}</span>${metaChips(e)}</div></div>`;
 function dayTL(k, list) {
   const timed = list.filter(e => Calc.iv(e.start, e.end)), allday = list.filter(e => !Calc.iv(e.start, e.end)), H = 52;
@@ -81,29 +89,37 @@ function dayBlock(days, k, tl) {
   const x = days[k], list = events.filter(e => e.date === k).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
   return `<section class="day"><h3>${fr(pd(k), { weekday: 'long', day: 'numeric', month: 'long' })}${x ? `<b>${F(x.span)}</b>` : ''}</h3>` +
     (x ? (tl ? dayTL(k, list) : list.map(evRow).join('')) +
-      `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${recups[k] ? `<span>Récup ${F(recups[k])}</span>` : ''}${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
+      `<div class="chips"><span>Temps event ${F(x.span)}</span>${x.prep ? `<span>Prépa ${F(x.prep)}</span>` : ''}${x.travel ? `<span>Trajet ${F(x.travel)}</span>` : ''}<span class="${x.ot ? 'ot' : ''}">Heures sup. ${F(x.ot)}</span>${recups[k] ? `<span>Récup ${F(recups[k])}</span>` : ''}${restOf(k) ? `<span class="ot">⚠ Repos ${F(restOf(k).gap)} (&lt; 11 h)</span>` : ''}</div>` : '<p class="mut">Aucun événement ce jour.</p>') +
     (x ? `<button class="ghost" data-pause="${k}">Ajuster la pause${x.manual ? ' ✎' : ''}</button> ` : '') + `<button class="ghost" data-recup="${k}">Récup${recups[k] ? ' ✎' : ''}</button> <button class="ghost" data-add="${k}">+ Ajouter un événement</button></section>`;
 }
 function dataView() {
   const le = localStorage.getItem('lastExport'), old = !le || (Date.now() - new Date(le)) > 7 * 864e5, th = THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'violet';
   const inp = (id, l, v, st) => `<label>${l}<input type="number" id="${id}" value="${v}" step="${st}"></label>`;
-  return `<div class="panel"><h3>Sauvegarde et export</h3>
+  const tabs = [['backup', 'Sauvegarde'], ['rules', 'Règles'], ['entities', 'Maisons'], ['rooms', 'Salles'], ['tags', 'Tags'], ['models', 'Modèles'], ['look', 'Apparence']];
+  if (!tabs.some(t => t[0] === dtab)) dtab = 'backup';
+  const hint = '<p class="mut" style="margin:-4px 4px 10px">Touchez le rond pour changer la couleur. Renommer met à jour tous les événements ; supprimer retire l’élément partout.</p>';
+  const body = {
+    backup: `<div class="panel"><h3>Sauvegarde et export</h3>
     <p>${events.length} événement(s) enregistré(s) sur ce téléphone.</p>
     <p class="${old ? 'warn' : 'mut'}">${le ? 'Dernier export : ' + fr(new Date(le), { day: 'numeric', month: 'long', year: 'numeric' }) : 'Aucun export réalisé.'}${old ? ' — rappel hebdomadaire : pensez à exporter.' : ''}</p>
     <div class="btns"><button data-act="export">Partager / exporter (JSON)</button><button data-act="import">Importer / Restaurer</button></div>
     <p class="mut">Le fichier JSON contient événements, pauses et règles : c’est votre sauvegarde, la restauration et le transfert vers l’ordinateur.</p></div>
     <div class="panel"><h3>Autres formats</h3><div class="btns"><button class="ghost" data-act="xlsx">Exporter en Excel (.xlsx)</button><button class="ghost" data-act="ics">Vers l’agenda (.ics)</button><button class="ghost" data-act="icsimport">Depuis l’agenda (.ics)</button><button class="ghost" data-act="tabimport">Depuis Excel / CSV</button></div>
     <p class="mut">Excel : tous vos événements, avec un récapitulatif par jour et par mois. Le .ics échange avec l’agenda du téléphone. Ni l’un ni l’autre ne remplace la sauvegarde JSON.</p></div>
-    <div class="panel"><h3>Règles de calcul</h3><div class="row">${inp('s-n', 'Travail normal (h/jour)', settings.normal, '0.25')}${inp('s-p', 'Pause (min)', settings.pause, '5')}</div>
+    <div class="panel"><h3>État du stockage</h3><p class="mut" id="persist">Vérification…</p></div>`,
+    rules: `<div class="panel"><h3>Règles de calcul</h3><div class="row">${inp('s-n', 'Travail normal (h/jour)', settings.normal, '0.25')}${inp('s-p', 'Pause (min)', settings.pause, '5')}</div>
     <div class="row">${inp('s-f', 'Pause entre (h)', settings.from, '0.5')}${inp('s-t', 'et (h)', settings.to, '0.5')}</div>
     <div class="row">${inp('s-w', 'Objectif par semaine (h)', settings.week, '0.5')}${inp('s-pd', 'Préparation par défaut (min)', settings.prep, '5')}</div>
     <div class="row">${inp('s-om', 'Plafond heures sup. par an (h)', settings.otMax, '1')}</div>
     <div class="btns"><button data-act="savesettings">Enregistrer les règles</button></div>
-    <p class="mut">S’applique à tout l’historique. Une pause se corrige aussi jour par jour avec le bouton « Ajuster la pause » de chaque journée.</p></div>
-    ${listsPanels()}
-    <div class="panel"><h3>Modèles d’événements</h3>${templates.length ? templates.map(t => `<div class="trow"><span style="flex:1">${esc(t.name)} <small class="mut">${t.start ? t.start + '–' + t.end : 'sans horaire'}${t.prep ? ' · prépa ' + F(t.prep) : ''}</small></span><button class="ghost tdel" data-act="deltpl" data-k="${t.id}" aria-label="Supprimer">✕</button></div>`).join('') : '<p class="mut">Aucun modèle. Dans le formulaire d’un événement, « Enregistrer comme modèle » mémorise nom, horaires, préparation, maison, salles et tags.</p>'}</div>
-    <div class="panel"><h3>Apparence</h3><div class="thm">${Object.entries(THEMES).map(([k, v]) => `<button data-th="${k}" class="${k === th ? 'on' : ''}"><span class="sw" style="background:${SW(k)}"></span>${v}</button>`).join('')}</div></div>
-    <div class="panel"><h3>État du stockage</h3><p class="mut" id="persist">Vérification…</p></div>`;
+    <p class="mut">S’applique à tout l’historique. Une pause se corrige aussi jour par jour avec le bouton « Ajuster la pause » de chaque journée.</p></div>`,
+    entities: `<div class="panel"><h3>${LABELS.entities[0]}</h3>${listEditor('entities')}</div>${hint}`,
+    rooms: `<div class="panel"><h3>${LABELS.rooms[0]}</h3>${listEditor('rooms')}</div>${hint}`,
+    tags: `<div class="panel"><h3>${LABELS.tags[0]}</h3>${listEditor('tags')}</div>${hint}`,
+    models: `<div class="panel"><h3>Modèles d’événements</h3>${templates.length ? templates.map(t => `<div class="trow"><span style="flex:1">${esc(t.name)} <small class="mut">${t.start ? t.start + '–' + t.end : 'sans horaire'}${t.prep ? ' · prépa ' + F(t.prep) : ''}</small></span><button class="ghost tdel" data-act="deltpl" data-k="${t.id}" aria-label="Supprimer">✕</button></div>`).join('') : '<p class="mut">Aucun modèle. Dans le formulaire d’un événement, « Enregistrer comme modèle » mémorise nom, horaires, préparation, maison, salles et tags.</p>'}</div>`,
+    look: `<div class="panel"><h3>Apparence</h3><div class="thm">${Object.entries(THEMES).map(([k, v]) => `<button data-th="${k}" class="${k === th ? 'on' : ''}"><span class="sw" style="background:${SW(k)}"></span>${v}</button>`).join('')}</div></div>`
+  };
+  return `<div class="dtabs">${tabs.map(([k, l]) => `<button data-dtab="${k}" class="${k === dtab ? 'on' : ''}">${l}</button>`).join('')}</div>` + body[dtab];
 }
 function range(u) {
   if (u === 'jour') { const d = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate()); return [d, d, fr(d, { weekday: 'short', day: 'numeric', month: 'long' })]; }
@@ -117,7 +133,7 @@ function render() {
   let b = '';
   if (view !== 'data' && view !== 'todo') {
     const [from, to, label] = range(u), a = iso(from), z = iso(to);
-    $('#top').innerHTML = `<h1>${label}</h1><button data-nav="-1" aria-label="Précédent">‹</button><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
+    $('#top').innerHTML = `<h1 data-nav="0" title="Revenir à aujourd’hui">${label}</h1><button data-nav="-1" aria-label="Précédent">‹</button><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
     if (view === 'bilan') b = bilan(days, ks, PS, u, from, to);
     else {
@@ -130,7 +146,9 @@ function render() {
   $('#vfab').innerHTML = `${VIEWS[view]} <span aria-hidden="true">▴</span>`;
   $('#vlist').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}">${v}${k === 'todo' && todoList().length ? ` (${todoList().length})` : ''}</button>`).join('');
   $('#fab').hidden = view === 'data' || view === 'todo';
-  if (view === 'data') persistInfo();
+  if (view === 'data' && $('#persist')) persistInfo();
+  { const on = document.querySelector('.dtabs .on'); if (on && on.scrollIntoView) on.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+  if (animKind) { const m = $('#main'); m.classList.remove('a-r', 'a-l', 'a-up'); void m.offsetWidth; m.classList.add('a-' + animKind); animKind = ''; }
 }
 async function persistInfo() {
   let t = 'Stockage interne du navigateur (IndexedDB), conservé après fermeture et redémarrage.';
@@ -148,6 +166,8 @@ function formDlg(ev) {
     <fieldset><legend>Horaires de l’événement</legend><div class="row">${f('f-s', 'Début', ev.start)}${f('f-e', 'Fin', ev.end)}</div></fieldset>
     <label>Préparation (minutes)<input type="number" id="f-prep" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).prep}"></label>
     <div class="chips">${[0, 30, 60, 90, 120].map(m => `<button data-prep="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucune'}</button>`).join('')}</div>
+    <label>Temps de déplacement (minutes, facultatif)<input type="number" id="f-travel" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).travel}"></label>
+    <div class="chips">${[0, 15, 30, 60, 90].map(m => `<button data-travel="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucun'}</button>`).join('')}</div>
     <div id="f-entities"></div><div id="f-rooms"></div><div id="f-tags"></div>
     <p id="f-calc" class="mut"></p><label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
     <div class="btns"><button class="ghost" data-act="savetpl">☆ Enregistrer comme modèle</button></div>
@@ -156,7 +176,7 @@ function formDlg(ev) {
 }
 function calcForm() {
   const v = i => $('#' + i).value, s = Calc.tm(v('f-s')), e = Calc.tm(v('f-e'));
-  $('#f-calc').textContent = `Durée : ${F(Calc.durations({ start: v('f-s'), end: v('f-e') }).real)}${s !== null && e !== null && e < s ? ' (finit après minuit)' : ''}${+v('f-prep') ? ` · Préparation : ${F(+v('f-prep'))}` : ''}`;
+  $('#f-calc').textContent = `Durée : ${F(Calc.durations({ start: v('f-s'), end: v('f-e') }).real)}${s !== null && e !== null && e < s ? ' (finit après minuit)' : ''}${+v('f-prep') ? ` · Préparation : ${F(+v('f-prep'))}` : ''}${+v('f-travel') ? ` · Déplacement : ${F(+v('f-travel'))}` : ''}`;
 }
 const blank = d => { let t = {}; try { t = JSON.parse(localStorage.getItem('lastTimes') || '{}'); } catch (e) {} return { id: Calc.uid(), name: '', date: d || sel, prepStart: '', prepEnd: '', start: t.start || '', end: t.end || '', comment: '', prep: settings.prep }; };
 function mdRender() {
@@ -168,13 +188,13 @@ function mdRender() {
 }
 async function saveForm() {
   const g = i => $('#' + i).value.trim();
-  const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c'), tags: editing.tags || [], entity: editing.entity || '', rooms: editing.rooms || [] };
+  const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), travel: Math.max(0, Math.min(1440, Math.round(+g('f-travel') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c'), tags: editing.tags || [], entity: editing.entity || '', rooms: editing.rooms || [] };
   if (!ev.name || !ev.date) return toast('Le nom et la date sont obligatoires');
   if (!ev.start !== !ev.end) return toast('Renseignez le début ET la fin');
   let list = [ev]; const md = [...document.querySelectorAll('#f-days [data-md]')];
   if (md.length) {
     const by = {}; md.forEach(i => { (by[i.dataset.md] = by[i.dataset.md] || {})[i.dataset.k] = i.value; });
-    list = Object.keys(by).sort().map((k, i) => ({ ...ev, id: i ? Calc.uid() : ev.id, date: k, start: by[k].s, end: by[k].e, prep: i ? 0 : ev.prep }));
+    list = Object.keys(by).sort().map((k, i) => ({ ...ev, id: i ? Calc.uid() : ev.id, date: k, start: by[k].s, end: by[k].e, prep: i ? 0 : ev.prep, travel: i ? 0 : ev.travel }));
     if (list.some(x => !x.start !== !x.end)) return toast('Renseignez début ET fin pour chaque jour');
   }
   undoSt = snap(list.map(x => x.id));
@@ -187,7 +207,7 @@ function detail(id) {
   const e = events.find(x => x.id === id); if (!e) return;
   const d = Calc.durations(e), x = Calc.byDay(events, opts())[e.date];
   dlg.innerHTML = `<h2>${esc(e.name)}</h2><p class="mut">${fr(pd(e.date), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
-    <p><b>Horaires</b> : ${e.start ? `${e.start} → ${e.end} (${F(d.real)})` : '—'}</p>${d.prep ? `<p><b>Préparation</b> : ${F(d.prep)}</p>` : ''}${detailMeta(e)}
+    <p><b>Horaires</b> : ${e.start ? `${e.start} → ${e.end} (${F(d.real)})` : '—'}</p>${d.prep ? `<p><b>Préparation</b> : ${F(d.prep)}</p>` : ''}${d.travel ? `<p><b>Déplacement</b> : ${F(d.travel)}</p>` : ''}${detailMeta(e)}
     ${e.comment ? `<p>${esc(e.comment).replace(/\n/g, '<br>')}</p>` : ''}
     <div class="chips"><span>Temps event ${F(x.span)}</span><span class="${x.ot ? 'ot' : ''}">Sup. ${F(x.ot)}</span></div>
     <div class="btns"><button class="ghost" data-act="close">Fermer</button><button data-act="dup" data-id="${e.id}">Dupliquer</button><button data-act="edit" data-id="${e.id}">Modifier</button><button class="danger" data-act="del" data-id="${e.id}">Supprimer</button></div>`;
@@ -213,9 +233,9 @@ async function exportXLSX(src = E, suffix = '') {
   const evs = E.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
-    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Maison', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
-    { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.ot))]] },
-    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours d’activité', 'Temps event (h)', 'Préparation (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.ot)]), [B('TOTAL'), B(E.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.ot))]] },
+    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Déplacement (h)', 'Maison', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), h(d.travel), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
+    { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Déplacement (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].travel), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.travel)), B(h(S.ot))]] },
+    { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours d’activité', 'Temps event (h)', 'Préparation (h)', 'Déplacement (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.travel), h(m.ot)]), [B('TOTAL'), B(E.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.travel)), B(h(S.ot))]] },
   ];
   const name = `agenda${suffix ? '-' + suffix : ''}-${iso(new Date())}.xlsx`, mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const blob = new Blob([makeXlsx(sheets)], { type: mime }), file = new File([blob], name, { type: mime });
@@ -332,7 +352,7 @@ function bilan(days, ks, S, u, from, to) {
   const gsel = any ? `<label style="margin:10px 0 0">Regrouper par<select id="bg"><option value="total">Total</option>${['tags', 'entities', 'rooms'].filter(k => getList(k).length).map(k => `<option value="${k}"${k === bgroup ? ' selected' : ''}>${LABELS[k][3]}</option>`).join('')}</select></label>${grp ? `
     <label style="margin:10px 0 0">Trier par ${LABELS[bgroup][2]}<select id="bt"><option value="">Tous</option>${L.map(t => `<option value="${t.id}"${bfilter === t.id ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="__none"${bfilter === '__none' ? ' selected' : ''}>${LABELS[bgroup][1]}</option></select></label>` : ''}` : '';
   const rep = grp && bfilter === '' && L.length ? Calc.groupStats(events.filter(e => e.date >= a && e.date <= z), L, e => gids(bgroup, e), opts(), LABELS[bgroup][1]) : [];
-  return `<div class="stats s4">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
+  return `<div class="stats s4${S.travel ? ' s5' : ''}">${card(bilanEvents().filter(e => e.date >= a && e.date <= z).length, 'Événements')}${card(F(S.span, 1), 'Temps event')}${card(F(S.prep, 1), 'Préparation')}${S.travel ? card(F(S.travel, 1), 'Déplacement') : ''}${card(F(S.ot, 1), 'Heures sup.', 1)}</div>` + `<div class="panel"><label style="margin:0">Période du bilan<select id="bs">${Object.entries(BS).map(([k, v]) => `<option value="${k}"${k === u ? ' selected' : ''}>${v}</option>`).join('')}</select></label>${gsel}</div>` +
     gaugeOT(Calc.byDay(events, opts()), String(from.getFullYear())) +
     cmpPanel(from, u, a, z) + cmp2Panel() +
     (rep.length ? `<div class="panel"><h3>Répartition par ${LABELS[bgroup][2]}</h3><table><tr><th>${LABELS[bgroup][3]}</th><th>Event</th><th>Sup.</th></tr>${rep.map(r => `<tr><td>${chip(r.tag, CCLS[bgroup])} <small class="mut">${r.n}</small></td><td>${F(r.span)}</td><td class="${r.ot ? 'ot' : ''}">${F(r.ot)}</td></tr>`).join('')}</table>${bgroup === 'entities' ? '' : '<p class="mut">Un événement avec plusieurs éléments compte dans chacun.</p>'}</div>` : '') +
@@ -491,16 +511,18 @@ const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilt
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-add-sel],[data-cp],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dtab],[data-travel],[data-add-sel],[data-cp],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
   if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; if (!$('#vlist').hidden) $('#toast').classList.remove('show', 'act'); return; }
+  if (d.dtab || d.view || d.nav !== undefined || d.sel || d.th || d.travel !== undefined || d.prep !== undefined) haptic();
+  if (d.dtab) { dtab = d.dtab; try { localStorage.setItem('dtab', dtab); } catch (e) {} return render(); }
   if (d.view) {
-    view = d.view; $('#vlist').hidden = true;
+    animKind = 'up'; view = d.view; $('#vlist').hidden = true;
     if (view === 'jour') { const s = pd(sel); if (s.getFullYear() === cur.getFullYear() && s.getMonth() === cur.getMonth()) cur = s; }
     return render();
   }
   if (d.nav !== undefined) {
-    const n = +d.nav, u = unit();
+    const n = +d.nav, u = unit(); animKind = n > 0 ? 'r' : n < 0 ? 'l' : 'up';
     if (!n) { cur = new Date(); sel = iso(cur); }
     else if (u === 'jour') cur = addDays(cur, n);
     else if (u === 'semaine') cur = addDays(cur, 7 * n);
@@ -522,10 +544,11 @@ document.addEventListener('click', async e => {
   if (d.rv !== undefined) { $('#r-min').value = d.rv; return; }
   if (d.th) { localStorage.setItem('theme', d.th); applyTheme(); return render(); }
   if (d.prep !== undefined) { $('#f-prep').value = d.prep; return calcForm(); }
+  if (d.travel !== undefined) { $('#f-travel').value = d.travel; return calcForm(); }
   if (d.tf) { if (tagFilter.has(d.tf)) tagFilter.delete(d.tf); else tagFilter.add(d.tf); return render(); }
   if (d.tpl) {
     const t = templates.find(x => x.id === d.tpl); if (!t) return;
-    $('#f-name').value = t.name; $('#f-s').value = t.start; $('#f-e').value = t.end; $('#f-prep').value = t.prep;
+    $('#f-name').value = t.name; $('#f-s').value = t.start; $('#f-e').value = t.end; $('#f-prep').value = t.prep; $('#f-travel').value = t.travel || 0;
     editing.entity = byId('entities', t.entity) ? t.entity : ''; editing.rooms = t.rooms.filter(i => byId('rooms', i)); editing.tags = t.tags.filter(i => byId('tags', i));
     calcForm(); return renderFormTags();
   }
@@ -586,7 +609,7 @@ document.addEventListener('click', async e => {
     case 'print': return window.print();
     case 'savetpl': {
       const g = i => $('#' + i).value.trim(), name = g('f-name'); if (!name) return toast('Donnez d’abord un nom à l’événement');
-      const t = { id: Calc.uid(), name, start: g('f-s'), end: g('f-e'), prep: Math.max(0, Math.round(+g('f-prep') || 0)), entity: editing.entity || '', rooms: editing.rooms || [], tags: editing.tags || [] };
+      const t = { id: Calc.uid(), name, start: g('f-s'), end: g('f-e'), prep: Math.max(0, Math.round(+g('f-prep') || 0)), travel: Math.max(0, Math.round(+g('f-travel') || 0)), entity: editing.entity || '', rooms: editing.rooms || [], tags: editing.tags || [] };
       templates = [...templates.filter(x => x.name.toLowerCase() !== name.toLowerCase()), t]; await putMeta('templates', templates); return toast('Modèle enregistré');
     }
     case 'deltpl': templates = templates.filter(x => x.id !== d.k); await putMeta('templates', templates); return render();
@@ -603,7 +626,7 @@ document.addEventListener('click', async e => {
         const entity = x.entityName ? (await addItem('entities', x.entityName)).id : '', rms = [], tgs = [];
         for (const n of x.roomNames) rms.push((await addItem('rooms', n)).id);
         for (const n of x.tagNames) tgs.push((await addItem('tags', n)).id);
-        evs.push({ id: Calc.uid(), name: x.name, date: x.date, start: x.start, end: x.end, prepStart: '', prepEnd: '', prep: x.prep ?? settings.prep, comment: x.comment, tags: [...new Set(tgs)], entity, rooms: [...new Set(rms)] });
+        evs.push({ id: Calc.uid(), name: x.name, date: x.date, start: x.start, end: x.end, prepStart: '', prepEnd: '', prep: x.prep ?? settings.prep, travel: x.travel || 0, comment: x.comment, tags: [...new Set(tgs)], entity, rooms: [...new Set(rms)] });
       }
       undoSt = { ev: evs.map(e => [e.id, null]), recups: { ...recups }, dayPause: { ...dayPause } };
       await bulk(evs, false); await load(); dlg.close(); render(); return toast(`${evs.length} événement(s) importé(s)`, 'Annuler');

@@ -144,3 +144,25 @@ dialog{border-radius:22px}
 
 .stats:not(.s4){grid-template-columns:repeat(3,1fr)}
 #top h1{flex:1}
+
+/* v23 : animations, onglets Données, titre cliquable */
+#main.a-r{animation:slR .26s cubic-bezier(.2,.8,.2,1)}
+#main.a-l{animation:slL .26s cubic-bezier(.2,.8,.2,1)}
+#main.a-up{animation:fUp .28s cubic-bezier(.2,.8,.2,1)}
+@keyframes slR{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes slL{from{opacity:0;transform:translateX(-28px)}to{opacity:1;transform:none}}
+@keyframes fUp{from{opacity:0;transform:translateY(10px) scale(.992)}to{opacity:1;transform:none}}
+dialog[open]{animation:dlgIn .24s cubic-bezier(.2,.8,.2,1)}
+dialog[open]::backdrop{animation:bdIn .24s ease}
+@keyframes dlgIn{from{opacity:0;transform:translateY(24px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes bdIn{from{opacity:0}to{opacity:1}}
+button,.ev,.vfab,#fab,[data-sel]{transition:transform .12s ease,opacity .12s ease,background-color .2s ease}
+button:active,.ev:active,#fab:active,#vfab:active{transform:scale(.96)}
+#top h1[data-nav]{cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none}
+#top h1[data-nav]:active{opacity:.55}
+.dtabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 12px;margin:0 -2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.dtabs::-webkit-scrollbar{display:none}
+.dtabs button{flex:0 0 auto;border:0;border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;background:var(--card,rgba(127,127,127,.15));color:var(--mut,inherit);white-space:nowrap}
+.dtabs button.on{background:var(--grad,var(--acc,#7b2ff7));color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+@media (prefers-reduced-motion:reduce){#main[class*=a-],dialog[open],dialog[open]::backdrop{animation:none}*{transition:none!important}}
+.stats.s5{grid-template-columns:repeat(6,1fr)}.stats.s5>:nth-child(-n+3){grid-column:span 2}.stats.s5>:nth-child(n+4){grid-column:span 3}

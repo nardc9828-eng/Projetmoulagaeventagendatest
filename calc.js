@@ -24,16 +24,19 @@
   }
   // Préparation : durée en minutes saisie par événement (anciennes données : plage prepStart-prepEnd)
   const prepOf = ev => (ev.prep !== undefined ? Math.max(0, +ev.prep || 0) : len(iv(ev.prepStart, ev.prepEnd)));
-  const durations = ev => ({ prep: prepOf(ev), real: len(iv(ev.start, ev.end)) });
+  // Déplacement : minutes par événement, statistique seule (jamais dans le temps event ni les heures sup.)
+  const travelOf = ev => Math.max(0, +ev.travel || 0);
+  const durations = ev => ({ prep: prepOf(ev), travel: travelOf(ev), real: len(iv(ev.start, ev.end)) });
   // Regroupe par date (un événement qui passe minuit reste rattaché à sa date de début)
   function byDay(events, o = {}) {
     const NORM = o.normal ?? NORMAL, PA = o.pause ?? PAUSE, LF = o.from ?? LUNCH_FROM, LT = o.to ?? LUNCH_TO, dp = o.dayPause || {}, MODE = o.mode;
     const days = {};
     for (const ev of events) {
-      const d = days[ev.date] || (days[ev.date] = { events: [], r: [], prep: 0 });
+      const d = days[ev.date] || (days[ev.date] = { events: [], r: [], prep: 0, travel: 0 });
       d.events.push(ev);
       d.r.push(iv(ev.start, ev.end));
       d.prep += prepOf(ev);
+      d.travel += travelOf(ev);
     }
     for (const k in days) {
       const d = days[k];
@@ -57,8 +60,8 @@
     return days;
   }
   function sum(list) {
-    const s = { jours: list.length, span: 0, prep: 0, real: 0, presence: 0, pause: 0, total: 0, normal: 0, ot: 0 };
-    for (const d of list) for (const k of ['span', 'prep', 'real', 'presence', 'pause', 'total', 'normal', 'ot']) s[k] += d[k];
+    const s = { jours: list.length, span: 0, prep: 0, travel: 0, real: 0, presence: 0, pause: 0, total: 0, normal: 0, ot: 0 };
+    for (const d of list) for (const k of ['span', 'prep', 'travel', 'real', 'presence', 'pause', 'total', 'normal', 'ot']) s[k] += d[k];
     return s;
   }
   function monthly(days) {
@@ -90,6 +93,7 @@
       if (Array.isArray(e.tags)) ev.tags = e.tags.map(String).slice(0, 20);
       if (typeof e.entity === 'string' && e.entity) ev.entity = e.entity;
       if (Array.isArray(e.rooms)) ev.rooms = e.rooms.map(String).slice(0, 20);
+      if (e.travel !== undefined) ev.travel = Number.isFinite(+e.travel) ? Math.max(0, Math.min(1440, Math.round(+e.travel))) : 0;
       if (e.prep !== undefined) ev.prep = Number.isFinite(+e.prep) ? Math.max(0, Math.min(1440, Math.round(+e.prep))) : 0;
       let bad = false;
       for (const k of ['prepStart', 'prepEnd', 'start', 'end']) {
@@ -109,7 +113,7 @@
     const cleanList = a => { const out = []; for (const t of Array.isArray(a) ? a : []) if (t && t.id && t.name) out.push({ id: String(t.id), name: String(t.name).slice(0, 40), c: /^#[0-9a-fA-F]{6}$/.test(t.c) ? t.c : '#7c3aed' }); return out; };
     const recups = {}; for (const [k, v] of Object.entries(src.recups || {})) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && Number.isFinite(+v) && v > 0 && v <= 1440) recups[k] = Math.round(+v);
     const ids = a => (Array.isArray(a) ? a.map(String) : []);
-    const templates = (Array.isArray(src.templates) ? src.templates : []).filter(t => t && t.id && t.name).map(t => ({ id: String(t.id), name: String(t.name).slice(0, 60), start: RE.test(t.start || '') ? t.start : '', end: RE.test(t.end || '') ? t.end : '', prep: Math.max(0, Math.min(1440, Math.round(+t.prep || 0))), entity: String(t.entity || ''), rooms: ids(t.rooms), tags: ids(t.tags) }));
+    const templates = (Array.isArray(src.templates) ? src.templates : []).filter(t => t && t.id && t.name).map(t => ({ id: String(t.id), name: String(t.name).slice(0, 60), start: RE.test(t.start || '') ? t.start : '', end: RE.test(t.end || '') ? t.end : '', prep: Math.max(0, Math.min(1440, Math.round(+t.prep || 0))), travel: Math.max(0, Math.min(1440, Math.round(+t.travel || 0))), entity: String(t.entity || ''), rooms: ids(t.rooms), tags: ids(t.tags) }));
     return { ok: errors.length === 0, errors, warnings, events, dayPause, recups, settings, tags: cleanList(src.tags), entities: cleanList(src.entities), rooms: cleanList(src.rooms), templates };
   }
   // Répartition par tag : un événement avec plusieurs tags compte dans chacun
@@ -281,6 +285,7 @@
         else if (c.start === undefined && /^(debut|start|heure de debut)/.test(x)) c.start = j;
         else if (c.end === undefined && /^(fin|end|heure de fin)/.test(x)) c.end = j;
         else if (c.prep === undefined && /^prepa/.test(x)) { c.prep = j; c.prepH = /\(h\)|heure/.test(x); }
+        else if (c.travel === undefined && /^(trajet|deplacement)/.test(x)) { c.travel = j; c.travelH = /\(h\)|heure/.test(x); }
         else if (c.entity === undefined && /^(maison|entite)/.test(x)) c.entity = j;
         else if (c.rooms === undefined && /^salle/.test(x)) c.rooms = j;
         else if (c.comment === undefined && /^(comment|note|remarque)/.test(x)) c.comment = j;
@@ -299,7 +304,9 @@
       if (!start !== !end) { start = end = ''; partial++; }
       let prep = null;
       if (col.prep !== undefined) { const x = r[col.prep], n = typeof x === 'number' ? x : parseFloat(String(x ?? '').replace(',', '.')); prep = Number.isFinite(n) && n >= 0 ? Math.min(1440, Math.round(col.prepH ? n * 60 : n)) : 0; }
-      out.push({ date, name: name.slice(0, 120), start, end, prep, comment: col.comment === undefined ? '' : String(r[col.comment] ?? '').slice(0, 2000), entityName: col.entity === undefined ? '' : String(r[col.entity] ?? '').trim(), roomNames: col.rooms === undefined ? [] : list(r[col.rooms]), tagNames: col.tags === undefined ? [] : list(r[col.tags]) });
+      let travel = 0;
+      if (col.travel !== undefined) { const x = r[col.travel], n = typeof x === 'number' ? x : parseFloat(String(x ?? '').replace(',', '.')); travel = Number.isFinite(n) && n >= 0 ? Math.min(1440, Math.round(col.travelH ? n * 60 : n)) : 0; }
+      out.push({ date, name: name.slice(0, 120), start, end, prep, travel, comment: col.comment === undefined ? '' : String(r[col.comment] ?? '').slice(0, 2000), entityName: col.entity === undefined ? '' : String(r[col.entity] ?? '').trim(), roomNames: col.rooms === undefined ? [] : list(r[col.rooms]), tagNames: col.tags === undefined ? [] : list(r[col.tags]) });
     }
     return { events: out, skipped, partial };
   }
