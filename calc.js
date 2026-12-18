@@ -90,6 +90,8 @@
       if (!e.name || typeof e.name !== 'string') return errors.push(p + ' : nom manquant');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') || isNaN(new Date(e.date))) return errors.push(p + ' : date invalide');
       const ev = { id: String(e.id || uid()), name: e.name.trim(), date: e.date, comment: String(e.comment || '') };
+      if (e.link) ev.link = String(e.link).slice(0, 500);
+      if (Array.isArray(e.photos)) ev.photos = e.photos.filter(p => typeof p === 'string' && p.length <= 700000 && /^data:image\/(jpeg|png|webp);base64,/.test(p)).slice(0, 3);
       if (Array.isArray(e.tags)) ev.tags = e.tags.map(String).slice(0, 20);
       if (typeof e.entity === 'string' && e.entity) ev.entity = e.entity;
       if (Array.isArray(e.rooms)) ev.rooms = e.rooms.map(String).slice(0, 20);
@@ -147,6 +149,7 @@
       if (r) L.push('DTSTART:' + ymd(e.date) + 'T' + hm(e.start), 'DTEND:' + (r[1] > 1440 ? nextDay(e.date) : ymd(e.date)) + 'T' + hm(e.end));
       else L.push('DTSTART;VALUE=DATE:' + ymd(e.date), 'DTEND;VALUE=DATE:' + nextDay(e.date));
       if (e.comment) L.push('DESCRIPTION:' + esc(e.comment));
+      if (e.link && /^https?:\/\//i.test(e.link)) L.push('URL:' + String(e.link).replace(/[\r\n]/g, ''));
       if (o.alarm) { // rappel : nombre de minutes avant, ou 'eve' = la veille à 18 h
         const sm = r ? r[0] : 0, mins = o.alarm === 'eve' ? sm + 360 : +o.alarm;
         if (mins > 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(e.name), 'TRIGGER:-PT' + mins + 'M', 'END:VALARM');

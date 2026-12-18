@@ -14,7 +14,7 @@ const opts = () => ({ normal: settings.normal * 60, pause: settings.pause, from:
 const THEMES = { violet: 'Violet', aurore: 'Aurore', neon: 'Néon', cloud: 'Cloud', cobalt: 'Cobalt', sunset: 'Sunset', vice: 'Vice (GTA)', auto: 'Auto' };
 const TCOL = { violet: ['#4c2a85', '#b98cf5'], aurore: ['#13224f', '#3ef0d0'], neon: ['#1c230e', '#c6ff2e'], cloud: ['#2b2d42', '#ff6b4a'], cobalt: ['#2434e0', '#ff4d8d'], sunset: ['#d6336c', '#ff922b'], vice: ['#ff4f81', '#7b2ff7'], auto: ['#f0eee9', '#13224f'] };
 const SW = k => `linear-gradient(135deg, ${TCOL[k][0]} 50%, ${TCOL[k][1]} 50%)`;
-const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', todo: 'À compléter', data: 'Données' };
+const VIEWS = { auj: 'Aujourd’hui', jour: 'Jour', semaine: 'Semaine', mois: 'Mois', annee: 'Année', bilan: 'Bilan', todo: 'À compléter', data: 'Données' };
 let bscope = localStorage.getItem('bscope') || 'mois';
 const unit = () => (view === 'bilan' ? bscope : view);
 const dlg = $('#dlg');
@@ -58,7 +58,7 @@ function toast(t, undo) {
 /* ---------- Rendu ---------- */
 const times = e => (e.start ? `${e.start} → ${e.end}` : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (Calc.durations(e).prep ? ` · prépa ${F(Calc.durations(e).prep)}` : '') + (Calc.durations(e).travel ? ` · trajet ${F(Calc.durations(e).travel)}` : '');
 const evColor = e => (typeof byId === 'function' && e.entity && (byId('entities', e.entity) || {}).c) || 'var(--acc)';
-const evSub = e => { const r = e.start && Calc.iv(e.start, e.end), D = Calc.durations(e); return (r ? F(r[1] - r[0]) : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (D.prep ? ` · prépa ${F(D.prep)}` : '') + (D.travel ? ` · trajet ${F(D.travel)}` : ''); };
+const evSub = e => { const r = e.start && Calc.iv(e.start, e.end), D = Calc.durations(e); return (r ? F(r[1] - r[0]) : (e.date <= iso(new Date()) ? 'À compléter' : 'Pas encore d’horaires')) + (D.prep ? ` · prépa ${F(D.prep)}` : '') + (D.travel ? ` · trajet ${F(D.travel)}` : '') + (e.link || (e.photos || []).length ? ' · 📎' : ''); };
 const evRow = e => `<div class="ev" data-id="${e.id}" style="--ec:${evColor(e)}"><div class="et">${e.start ? `<b>${e.start}</b><span>${e.end}</span>` : '<b>—</b>'}</div><i class="eb"></i><div class="ex"><strong>${esc(e.name)}</strong><span>${evSub(e)}</span>${metaChips(e)}</div></div>`;
 function dayTL(k, list) {
   const timed = list.filter(e => Calc.iv(e.start, e.end)), allday = list.filter(e => !Calc.iv(e.start, e.end)), H = 52;
@@ -131,7 +131,7 @@ function render() {
   if (view === 'bilan') normBG();
   const days = Calc.byDay(view === 'bilan' ? bilanEvents() : events, opts()), u = unit();
   let b = '';
-  if (view !== 'data' && view !== 'todo') {
+  if (view !== 'data' && view !== 'todo' && view !== 'auj') {
     const [from, to, label] = range(u), a = iso(from), z = iso(to);
     $('#top').innerHTML = `<h1 data-nav="0" title="Revenir à aujourd’hui">${label}</h1><button data-nav="-1" aria-label="Précédent">‹</button><button data-nav="1" aria-label="Suivant">›</button><button data-act="search" aria-label="Rechercher">🔍</button>`;
     const ks = Object.keys(days).filter(k => k >= a && k <= z).sort(), PS = Calc.sum(ks.map(k => days[k]));
@@ -141,8 +141,8 @@ function render() {
       b = stats(events.filter(e => e.date >= a && e.date <= z).length, PS) + (view === 'semaine' ? gauge(PS.span) : '') +
         (view === 'jour' ? dayBlock(days, a, true) : view === 'mois' ? cal(days, from) + dayBlock(days, sel) : view === 'annee' ? year(days, from) : Array.from({ length: 7 }, (_, i) => dayBlock(days, iso(addDays(from, i)))).join(''));
     }
-  } else { $('#top').innerHTML = `<h1>${VIEWS[view]}</h1><button data-act="search" aria-label="Rechercher">🔍</button>`; b = view === 'todo' ? todoView() : dataView(); }
-  $('#main').innerHTML = (view === 'todo' ? '' : banner()) + b;
+  } else { $('#top').innerHTML = `<h1>${VIEWS[view]}</h1><button data-act="search" aria-label="Rechercher">🔍</button>`; b = view === 'todo' ? todoView() : view === 'auj' ? todayView() : dataView(); }
+  $('#main').innerHTML = (view === 'todo' || view === 'auj' ? '' : banner()) + b;
   $('#vfab').innerHTML = `${VIEWS[view]} <span aria-hidden="true">▴</span>`;
   $('#vlist').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}">${v}${k === 'todo' && todoList().length ? ` (${todoList().length})` : ''}</button>`).join('');
   $('#fab').hidden = view === 'data' || view === 'todo';
@@ -157,8 +157,21 @@ async function persistInfo() {
 }
 
 /* ---------- Formulaire et détail ---------- */
+const safeUrl = u => /^https?:\/\//i.test(u) ? u : /^[\w-]+(\.[\w-]+)+(\/|$)/.test(u) ? 'https://' + u : '#';
+function renderPhotos() {
+  const el = $('#f-photos'); if (!el) return; const ps = editing.photos || [];
+  el.innerHTML = `<div class="ph">${ps.map((p, i) => `<div class="phi"><img src="${p}" alt=""><button type="button" data-delphoto="${i}" aria-label="Retirer">✕</button></div>`).join('')}${ps.length < 3 ? '<button type="button" class="ghost" data-act="addphoto">+ Photo</button>' : ''}</div>`;
+}
+function shrink(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { const k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url); let q = .72, o = c.toDataURL('image/jpeg', q); while (o.length > 600000 && q > .35) { q -= .12; o = c.toDataURL('image/jpeg', q); } res(o); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image')); };
+    im.src = url;
+  });
+}
 function formDlg(ev) {
-  editing = { ...ev, tags: [...(ev.tags || [])], rooms: [...(ev.rooms || [])], entity: ev.entity || '' };
+  editing = { ...ev, photos: [...(ev.photos || [])], tags: [...(ev.tags || [])], rooms: [...(ev.rooms || [])], entity: ev.entity || '' };
   const f = (id, l, v, t) => `<label>${l}<input type="${t || 'time'}" id="${id}" value="${esc(v)}"></label>`;
   dlg.innerHTML = `<h2>${events.some(e => e.id === ev.id) ? 'Modifier l’événement' : 'Nouvel événement'}</h2>
     ${!events.some(e => e.id === ev.id) && templates.length ? `<div class="mut fl">Modèles</div><div class="chips">${templates.map(t => `<button data-tpl="${t.id}">${esc(t.name)}</button>`).join('')}</div>` : ''}
@@ -169,10 +182,12 @@ function formDlg(ev) {
     <label>Temps de déplacement (minutes, facultatif)<input type="number" id="f-travel" min="0" max="1440" step="5" inputmode="numeric" value="${Calc.durations(ev).travel}"></label>
     <div class="chips">${[0, 15, 30, 60, 90].map(m => `<button data-travel="${m}">${m ? (m < 60 ? m + ' min' : F(m, 1)) : 'Aucun'}</button>`).join('')}</div>
     <div id="f-entities"></div><div id="f-rooms"></div><div id="f-tags"></div>
-    <p id="f-calc" class="mut"></p><label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
+    <p id="f-calc" class="mut"></p><label>Lien (facultatif)<input type="url" id="f-link" inputmode="url" placeholder="https://…" value="${esc(ev.link || '')}"></label>
+    <div class="mut fl">Photos / fiche technique (3 maximum)</div><div id="f-photos"></div>
+    <label>Commentaires<textarea id="f-c" rows="2">${esc(ev.comment)}</textarea></label>
     <div class="btns"><button class="ghost" data-act="savetpl">☆ Enregistrer comme modèle</button></div>
     <div class="btns"><button class="ghost" data-act="close">Annuler</button><button data-act="save">Enregistrer</button></div>`;
-  openDD = ''; calcForm(); renderFormTags(); dlg.showModal();
+  openDD = ''; calcForm(); renderFormTags(); renderPhotos(); dlg.showModal();
 }
 function calcForm() {
   const v = i => $('#' + i).value, s = Calc.tm(v('f-s')), e = Calc.tm(v('f-e'));
@@ -188,13 +203,13 @@ function mdRender() {
 }
 async function saveForm() {
   const g = i => $('#' + i).value.trim();
-  const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), travel: Math.max(0, Math.min(1440, Math.round(+g('f-travel') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c'), tags: editing.tags || [], entity: editing.entity || '', rooms: editing.rooms || [] };
+  const ev = { ...editing, name: g('f-name'), date: g('f-date'), prepStart: '', prepEnd: '', link: g('f-link'), photos: (editing.photos || []).slice(0, 3), prep: Math.max(0, Math.min(1440, Math.round(+g('f-prep') || 0))), travel: Math.max(0, Math.min(1440, Math.round(+g('f-travel') || 0))), start: g('f-s'), end: g('f-e'), comment: g('f-c'), tags: editing.tags || [], entity: editing.entity || '', rooms: editing.rooms || [] };
   if (!ev.name || !ev.date) return toast('Le nom et la date sont obligatoires');
   if (!ev.start !== !ev.end) return toast('Renseignez le début ET la fin');
   let list = [ev]; const md = [...document.querySelectorAll('#f-days [data-md]')];
   if (md.length) {
     const by = {}; md.forEach(i => { (by[i.dataset.md] = by[i.dataset.md] || {})[i.dataset.k] = i.value; });
-    list = Object.keys(by).sort().map((k, i) => ({ ...ev, id: i ? Calc.uid() : ev.id, date: k, start: by[k].s, end: by[k].e, prep: i ? 0 : ev.prep, travel: i ? 0 : ev.travel }));
+    list = Object.keys(by).sort().map((k, i) => ({ ...ev, id: i ? Calc.uid() : ev.id, date: k, start: by[k].s, end: by[k].e, prep: i ? 0 : ev.prep, travel: i ? 0 : ev.travel, photos: i ? [] : ev.photos }));
     if (list.some(x => !x.start !== !x.end)) return toast('Renseignez début ET fin pour chaque jour');
   }
   undoSt = snap(list.map(x => x.id));
@@ -208,7 +223,7 @@ function detail(id) {
   const d = Calc.durations(e), x = Calc.byDay(events, opts())[e.date];
   dlg.innerHTML = `<h2>${esc(e.name)}</h2><p class="mut">${fr(pd(e.date), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
     <p><b>Horaires</b> : ${e.start ? `${e.start} → ${e.end} (${F(d.real)})` : '—'}</p>${d.prep ? `<p><b>Préparation</b> : ${F(d.prep)}</p>` : ''}${d.travel ? `<p><b>Déplacement</b> : ${F(d.travel)}</p>` : ''}${detailMeta(e)}
-    ${e.comment ? `<p>${esc(e.comment).replace(/\n/g, '<br>')}</p>` : ''}
+    ${e.comment ? `<p>${esc(e.comment).replace(/\n/g, '<br>')}</p>` : ''}${e.link ? `<p><a href="${esc(safeUrl(e.link))}" target="_blank" rel="noopener noreferrer">🔗 ${esc(e.link.replace(/^https?:\/\//i, '').slice(0, 42))}</a></p>` : ''}${(e.photos || []).length ? `<div class="phs">${e.photos.map(p => `<img src="${p}" data-zoom alt="Photo">`).join('')}</div>` : ''}
     <div class="chips"><span>Temps event ${F(x.span)}</span><span class="${x.ot ? 'ot' : ''}">Sup. ${F(x.ot)}</span></div>
     <div class="btns"><button class="ghost" data-act="close">Fermer</button><button data-act="dup" data-id="${e.id}">Dupliquer</button><button data-act="edit" data-id="${e.id}">Modifier</button><button class="danger" data-act="del" data-id="${e.id}">Supprimer</button></div>`;
   dlg.showModal();
@@ -233,7 +248,7 @@ async function exportXLSX(src = E, suffix = '') {
   const evs = E.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''));
   const MN = k => fr(new Date(+k.slice(0, 4), +k.slice(5) - 1, 1), { month: 'long', year: 'numeric' });
   const sheets = [
-    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Déplacement (h)', 'Maison', 'Salles', 'Commentaires', 'Tags'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), h(d.travel), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', ')]; })] },
+    { name: 'Événements', rows: [['Date', 'Événement', 'Début', 'Fin', 'Durée (h)', 'Préparation (h)', 'Déplacement (h)', 'Maison', 'Salles', 'Commentaires', 'Tags', 'Lien'], ...evs.map(e => { const d = Calc.durations(e); return [fd(e.date), e.name, e.start, e.end, h(d.real), h(d.prep), h(d.travel), (byId('entities', e.entity) || {}).name || '', (e.rooms || []).map(i => (byId('rooms', i) || {}).name).filter(Boolean).join(', '), e.comment, (e.tags || []).map(i => (byId('tags', i) || {}).name).filter(Boolean).join(', '), e.link || '']; })] },
     { name: 'Jours', rows: [['Date', 'Événement(s)', 'Temps event (h)', 'Préparation (h)', 'Déplacement (h)', 'Heures sup. (h)'], ...keys.map(k => [fd(k), days[k].events.map(e => e.name).join(' / '), h(days[k].span), h(days[k].prep), h(days[k].travel), h(days[k].ot)]), [B('TOTAL'), '', B(h(S.span)), B(h(S.prep)), B(h(S.travel)), B(h(S.ot))]] },
     { name: 'Récap mensuel', rows: [['Mois', 'Événements', 'Jours d’activité', 'Temps event (h)', 'Préparation (h)', 'Déplacement (h)', 'Heures sup. (h)'], ...mo.map(m => [MN(m.month), m.evenements, m.jours, h(m.span), h(m.prep), h(m.travel), h(m.ot)]), [B('TOTAL'), B(E.length), B(S.jours), B(h(S.span)), B(h(S.prep)), B(h(S.travel)), B(h(S.ot))]] },
   ];
@@ -383,6 +398,16 @@ function cmpPanel(from, u, a, z) {
     <p class="mut">L’export reprend la période et le tri choisis ci-dessus (une seule Maison par exemple).</p></div>`;
 }
 const todoList = () => events.filter(e => !e.start && e.date <= iso(new Date())).sort((a, b) => a.date.localeCompare(b.date));
+function todayView() {
+  const now = new Date(), td = iso(now), nm = now.getHours() * 60 + now.getMinutes();
+  const day = events.filter(e => e.date === td).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
+  const st = e => { const r = e.start && Calc.iv(e.start, e.end); return !r ? null : nm < r[0] ? ['Prochain', 'dans ' + F(r[0] - nm)] : nm <= r[1] ? ['En cours', 'fin dans ' + F(r[1] - nm)] : null; };
+  let nx = day.find(e => st(e) && st(e)[0] === 'En cours') || day.find(e => st(e)), lab = '', cd = '';
+  if (nx) { lab = st(nx)[0]; cd = st(nx)[1]; }
+  else { nx = events.filter(e => e.date > td).sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || ''))[0]; if (nx) { lab = 'Prochain événement'; cd = fr(pd(nx.date), { weekday: 'long', day: 'numeric', month: 'long' }); } }
+  const hero = nx ? `<div class="hero2" data-id="${nx.id}"><small>${lab}</small><h2>${esc(nx.name)}</h2><div class="big">${nx.start ? nx.start + ' → ' + nx.end : 'Horaires à définir'}</div><div class="cd">${cd}</div>${metaChips(nx)}</div>` : '<div class="hero2"><small>Rien de prévu</small><h2>Journée libre</h2><div class="cd">Aucun événement à venir.</div></div>';
+  return `<p class="mut" style="margin:2px 4px 10px">${fr(now, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>${hero}<div class="panel"><h3>Aujourd’hui</h3>${day.length ? day.map(evRow).join('') : '<p class="mut">Aucun événement aujourd’hui.</p>'}</div>`;
+}
 function todoView() {
   const l = todoList();
   if (!l.length) return '<div class="panel"><h3>Tout est à jour</h3><p class="mut">Tous vos événements passés ont leurs horaires réels.</p></div>';
@@ -511,10 +536,12 @@ const bilanEvents = () => (bgroup === 'total' || bfilter === '' ? events : bfilt
 /* ---------- Événements ---------- */
 document.addEventListener('click', async e => {
   if (!e.target.closest('#vfab,#vlist')) $('#vlist').hidden = true;
-  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dtab],[data-travel],[data-add-sel],[data-cp],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
+  const t = e.target.closest('#vfab,[data-view],[data-nav],[data-sel],[data-add],[data-id],[data-act],[data-pause],[data-ym],[data-th],[data-dtab],[data-travel],[data-delphoto],[data-zoom],[data-add-sel],[data-cp],[data-dd],[data-recup],[data-rv],[data-tpl],[data-prep],[data-tf],[data-ft],[data-tcol],[data-tdel]'); if (!t) return;
   const d = t.dataset;
   if (t.id === 'vfab') { $('#vlist').hidden = !$('#vlist').hidden; if (!$('#vlist').hidden) $('#toast').classList.remove('show', 'act'); return; }
   if (d.dtab || d.view || d.nav !== undefined || d.sel || d.th || d.travel !== undefined || d.prep !== undefined) haptic();
+  if (d.zoom !== undefined) { t.classList.toggle('zoom'); return; }
+  if (d.delphoto !== undefined) { editing.photos.splice(+d.delphoto, 1); renderPhotos(); return; }
   if (d.dtab) { dtab = d.dtab; try { localStorage.setItem('dtab', dtab); } catch (e) {} return render(); }
   if (d.view) {
     animKind = 'up'; view = d.view; $('#vlist').hidden = true;
@@ -569,6 +596,7 @@ document.addEventListener('click', async e => {
     await putMeta(k, getList(k)); await load(); return render();
   }
   switch (d.act) {
+    case 'addphoto': return $('#pfile').click();
     case 'new': return formDlg(blank());
     case 'close': return dlg.close();
     case 'save': return saveForm();
@@ -660,6 +688,7 @@ $('#xfile').addEventListener('change', e => onTable(e.target.files[0]));
   applyTheme(); if (!localStorage.getItem('firstUse')) localStorage.setItem('firstUse', new Date().toISOString());
   try { db = await open(); await load(); } catch (e) { $('#main').innerHTML = '<p class="warn">Stockage local indisponible. Évitez la navigation privée.</p>'; return; }
   render();
+  if (/[?&]view=today/.test(location.search)) { history.replaceState(null, '', location.pathname); view = 'auj'; render(); }
   if (/[?&]new=1/.test(location.search)) { history.replaceState(null, '', location.pathname); formDlg(blank()); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator) {
@@ -667,4 +696,24 @@ $('#xfile').addEventListener('change', e => onTable(e.target.files[0]));
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) $('#upd').hidden = false; });
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   }
+})();
+
+// v24 : photo de l'événement, rafraîchissement de « Aujourd'hui », balayage
+$('#pfile').addEventListener('change', async e => {
+  const fs = [...e.target.files]; e.target.value = '';
+  for (const f of fs) { if ((editing.photos || []).length >= 3) break; try { editing.photos.push(await shrink(f)); } catch (x) { toast('Image illisible'); } }
+  renderPhotos();
+});
+setInterval(() => { if (view === 'auj' && !dlg.open && !document.hidden) render(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'auj' && !dlg.open) render(); });
+(() => {
+  let x0 = 0, y0 = 0, t0 = 0, ok = false;
+  const m = $('#main');
+  m.addEventListener('touchstart', e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); ok = e.touches.length === 1 && !e.target.closest('input,select,textarea,.scroll,.dtabs,table'); }, { passive: true });
+  m.addEventListener('touchend', e => {
+    if (!ok || dlg.open || !['jour', 'semaine', 'mois', 'annee', 'bilan'].includes(view)) return;
+    const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+    if (Date.now() - t0 > 700 || Math.abs(dx) < 70 || Math.abs(dx) < 1.8 * Math.abs(dy)) return;
+    const b = document.querySelector(`#top [data-nav="${dx < 0 ? 1 : -1}"]`); if (b) b.click();
+  }, { passive: true });
 })();
